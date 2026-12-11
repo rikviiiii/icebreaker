@@ -1,0 +1,25 @@
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editors
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Logs and local files
+*.log
+.env
+.env.*
+
+# Dependencies (проект без сборки, но на всякий случай)
+node_modules/
+
+# Temp
+*.tmp
+
+# Local screenshot helpers
+_shot-*.html
+_shot-scene.js

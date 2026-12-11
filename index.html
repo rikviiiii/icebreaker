@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>ЛЕДОКОЛ — зимний деплой</title>
+  <meta name="description" content="ЛЕДОКОЛ — авторская аркада: отражай ледяные осколки, собирай цепные комбо и спаси релизный сервер от заморозки.">
+  <meta name="theme-color" content="#040914">
+  <meta property="og:title" content="ЛЕДОКОЛ — зимний деплой">
+  <meta property="og:description" content="Отражай цифровой лёд, собирай комбо и спаси релиз. Аркада на GitHub Pages.">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="docs/screenshot-menu.png">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23060d1c'/%3E%3Cg stroke='%237de8ff' stroke-width='3' stroke-linecap='round'%3E%3Cpath d='M32 10v44M14 21l36 22M14 43l36-22M32 16l-7 8M32 16l7 8M32 48l-7-8M32 48l7-8'/%3E%3C/g%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Russo+One&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body data-muted="false" data-state="menu">
+  <main class="app" id="app">
+    <canvas id="game" aria-label="Игровое поле: отражай ледяные осколки кликом, чтобы защитить сервер"></canvas>
+
+    <!-- ── HUD ───────────────────────────────────────────────────── -->
+    <div class="hud" id="hud" aria-hidden="true">
+      <header class="hud__top">
+        <div class="brand">
+          <span class="brand__logo">ЛЕДОКОЛ</span>
+          <span class="brand__sub">ЗИМНИЙ ДЕПЛОЙ · v1.0.0</span>
+        </div>
+
+        <div class="hud__score">
+          <span class="score__label">ОЧКИ</span>
+          <span class="score__value" id="score">0</span>
+          <span class="combo" id="combo">×2</span>
+        </div>
+
+        <div class="hud__actions">
+          <button class="icon-btn" id="btnSound" type="button" aria-label="Выключить звук" aria-pressed="false">
+            <svg class="icon icon--on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M17 8.5a5 5 0 0 1 0 7"/><path d="M19.5 6a8.5 8.5 0 0 1 0 12"/>
+            </svg>
+            <svg class="icon icon--off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M17 9l5 6M22 9l-5 6"/>
+            </svg>
+          </button>
+          <button class="icon-btn" id="btnPause" type="button" aria-label="Пауза" aria-pressed="false">
+            <svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="hud__meter">
+        <span class="meter__label">РЕЛИЗ</span>
+        <div class="meter" role="progressbar" aria-label="Целостность релиза" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" id="integrityBar">
+          <div class="meter__fill" id="integrityFill"></div>
+        </div>
+        <span class="meter__value" id="integrityText">100%</span>
+        <span class="wave" id="waveLabel">v1.0.1</span>
+      </div>
+
+      <div class="hud__bottom">
+        <div class="hud__stat">РЕКОРД <b id="best">0</b></div>
+
+        <button class="heat" id="heatBtn" type="button" disabled aria-label="Тепловой удар: пока недоступен">
+          <span class="heat__fill" id="heatFill"></span>
+          <span class="heat__label">ТЕПЛОВОЙ УДАР <kbd>SPACE</kbd></span>
+          <span class="heat__pct" id="heatPct">0%</span>
+        </button>
+
+        <div class="hud__tip">КЛИК ПО ОСКОЛКУ → ОТРАЖЕНИЕ</div>
+      </div>
+    </div>
+
+    <!-- ── Баннер волны ──────────────────────────────────────────── -->
+    <div class="banner" id="banner" aria-hidden="true">
+      <b id="bannerTitle">ПАТЧ v1.0.2</b>
+      <span id="bannerSub">волна усилена</span>
+    </div>
+
+    <!-- ── Подсказка новичку ─────────────────────────────────────── -->
+    <div class="toast" id="toast" aria-hidden="true">
+      <span class="toast__icon">↥</span>
+      Кликни по ледяному осколку — он отразится вверх. Сталкивай отражённые осколки с другими!
+    </div>
+
+    <!-- ── Стартовый экран ───────────────────────────────────────── -->
+    <section class="screen screen--menu" id="screenMenu" aria-labelledby="gameTitle">
+      <div class="panel panel--menu">
+        <div class="panel__eyebrow"><i class="dot"></i> ПРОТОКОЛ «ЛЕДОКОЛ» // ЗИМНЯЯ СЕССИЯ</div>
+        <h1 class="title" id="gameTitle" data-text="ЛЕДОКОЛ">ЛЕДОКОЛ</h1>
+        <p class="title-sub">ICEBREAKER · спаси релиз от ледяной атаки</p>
+        <p class="lead">До деплоя — минуты, а на сервер падает цифровой лёд. <b>Отражай осколки кликом</b>, сталкивай их между собой и собирай цепные комбо. Один промах — и релиз замёрзнет.</p>
+
+        <div class="rules">
+          <article class="rule">
+            <span class="rule__num">01</span>
+            <h2>Отрази</h2>
+            <p>Кликни по осколку — он полетит обратно вверх.</p>
+          </article>
+          <article class="rule">
+            <span class="rule__num">02</span>
+            <h2>Собери комбо</h2>
+            <p>Отражённый осколок бьёт другие. Цепочка = очки ×N.</p>
+          </article>
+          <article class="rule">
+            <span class="rule__num">03</span>
+            <h2>Не пусти</h2>
+            <p>Каждый удар по серверу снимает целостность релиза.</p>
+          </article>
+        </div>
+
+        <div class="panel__actions">
+          <button class="btn btn--primary" id="btnStart" type="button">
+            <span class="btn__play" aria-hidden="true">▶</span> ЗАПУСТИТЬ ДЕПЛОЙ
+          </button>
+          <span class="panel__hint">или нажми <kbd>ENTER</kbd></span>
+        </div>
+
+        <div class="panel__meta">
+          <span>РЕКОРД <b id="menuBest">0</b></span>
+          <span class="keys"><kbd>SPACE</kbd> удар · <kbd>P</kbd> пауза · <kbd>M</kbd> звук</span>
+          <button class="link-btn" id="btnSoundMenu" type="button">звук: вкл</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── Пауза ─────────────────────────────────────────────────── -->
+    <section class="screen screen--pause" id="screenPause" aria-labelledby="pauseTitle" aria-hidden="true">
+      <div class="panel panel--small">
+        <div class="panel__eyebrow"><i class="dot"></i> ПРОЦЕСС ПРИОСТАНОВЛЕН</div>
+        <h2 class="title title--sm" id="pauseTitle" data-text="ПАУЗА">ПАУЗА</h2>
+        <p class="lead">Сервер остывает, осколки зависли в воздухе. Время на твоей стороне.</p>
+        <div class="panel__actions panel__actions--column">
+          <button class="btn btn--primary" id="btnResume" type="button">ПРОДОЛЖИТЬ</button>
+          <button class="btn btn--ghost" id="btnPauseRestart" type="button">НАЧАТЬ ЗАНОВО</button>
+          <button class="btn btn--ghost" id="btnPauseMenu" type="button">В МЕНЮ</button>
+        </div>
+        <div class="panel__meta"><span><kbd>P</kbd> или <kbd>ESC</kbd> — продолжить</span></div>
+      </div>
+    </section>
+
+    <!-- ── Конец игры ────────────────────────────────────────────── -->
+    <section class="screen screen--over" id="screenOver" aria-labelledby="overTitle" aria-hidden="true">
+      <div class="panel panel--over">
+        <div class="panel__eyebrow panel__eyebrow--danger"><i class="dot"></i> СИСТЕМА ОХЛАЖДЕНА</div>
+        <h2 class="title title--sm" id="overTitle" data-text="ДЕПЛОЙ ЗАМОРОЖЕН">ДЕПЛОЙ ЗАМОРОЖЕН</h2>
+        <p class="lead" id="overNote">Релизный сервер ушёл в криосон. Следующая попытка — теплее.</p>
+
+        <div class="stats">
+          <div class="stat"><span>ОЧКИ</span><b id="overScore">0</b></div>
+          <div class="stat"><span>РЕКОРД</span><b id="overBest">0</b></div>
+          <div class="stat"><span>ОТРАЖЕНО</span><b id="overPatched">0</b></div>
+          <div class="stat"><span>ВОЛНА</span><b id="overWave">1</b></div>
+        </div>
+
+        <div class="panel__actions">
+          <button class="btn btn--primary" id="btnRestart" type="button">
+            <span class="btn__play" aria-hidden="true">↻</span> ПЕРЕЗАПУСТИТЬ
+          </button>
+          <button class="btn btn--ghost" id="btnToMenu" type="button">В МЕНЮ</button>
+        </div>
+        <div class="panel__meta"><span id="overMeta">ПАТЧЕЙ: 0 · ЛУЧШЕЕ КОМБО: 0</span></div>
+      </div>
+    </section>
+
+    <div class="fx-flash" id="fxFlash" aria-hidden="true"></div>
+    <div class="fx-frost" id="fxFrost" aria-hidden="true"></div>
+    <div class="fx-scan" aria-hidden="true"></div>
+    <div class="fx-vignette" aria-hidden="true"></div>
+  </main>
+
+  <script src="js/audio.js" defer></script>
+  <script src="js/engine.js" defer></script>
+  <script src="js/combat.js" defer></script>
+  <script src="js/flow.js" defer></script>
+  <script src="js/render.js" defer></script>
+  <script src="js/main.js" defer></script>
+</body>
+</html>
