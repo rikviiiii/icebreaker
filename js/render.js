@@ -2306,6 +2306,19 @@
   function drawGhost(x, y, info, strong, t) {
     var r = L.towerPadRadius();
     ctx.save();
+    // Подсветка квадратной ячейки невидимой сетки, в которую встанет турель.
+    // Саму сетку не рисуем — только ячейку под курсором/выбранную точку.
+    var gr = L.towerGrid ? L.towerGrid() : null;
+    if (gr && gr.S > 0) {
+      var half = gr.S * 0.5 - 1.5;
+      ctx.globalAlpha = strong ? 0.85 : 0.5;
+      ctx.fillStyle = info.ok ? 'rgba(92,255,192,.07)' : 'rgba(255,77,141,.06)';
+      ctx.strokeStyle = info.ok ? 'rgba(92,255,192,.7)' : 'rgba(255,77,141,.55)';
+      ctx.lineWidth = 1.2;
+      roundRect(x - half, y - half, half * 2, half * 2, Math.min(7, gr.S * 0.18));
+      ctx.fill();
+      ctx.stroke();
+    }
     if (info.ok) {
       ctx.globalAlpha = strong ? 0.95 : 0.62;
       ctx.fillStyle = 'rgba(92,255,192,.14)';

@@ -1256,66 +1256,106 @@
 
   L.distToPath = distToPath;
 
-  // Проверка точки: можно ли поставить турель в (x, y).
-  // ignoreTower — сама турель при пересчёте после ресайза.
-  L.placeInfo = function (x, y, ignoreTower) {
-    var g = L.game;
-    if (!isFinite(x) || !isFinite(y)) return { ok: false, code: 'edge', label: 'КРАЙ ПОЛЯ' };
-    var r = L.towerPadRadius();
+  // ── Невидимая сетка поля ────────────────────────────────────────────────
+  // Поле делится на квадратные ячейки, турель встаёт в центр ячейки.
+  // Размер ячейки S = gap / m подобран так, чтобы ряды сетки точно попадали
+  // в центры коридоров между рядами трассы (y0 + i·gap), а сторона ячейки
+  // была не меньше диаметра турели с зазором: S ≥ 2r + TOWER_GAP + 1.
+  // Поэтому в каждом коридоре есть ряд доступных ячеек, а две турели в
+  // соседних ячейках никогда не пересекаются. Сама сетка на экране не
+  // рисуется — видны только призрак турели в центре ячейки и отказы.
+  var gridCache = null;
+
+  function buildTowerGrid() {
     var W = L.W, H = L.H;
+    var r = L.towerPadRadius();
     var top = L.fieldTop != null ? L.fieldTop : 80;
     var bottom = (L.damageY || H) - 4;
-    if (x < r + 6 || x > W - r - 6 || y < top + r || y > bottom - r) {
-      return { ok: false, code: 'edge', label: 'КРАЙ ПОЛЯ' };
-    }
     var roadHalf = clamp(Math.min(W, H) * 0.058, 30, 58) * 0.5;
-    if (distToPath(x, y) < roadHalf + TRACK_GAP + r) {
-      return { ok: false, code: 'track', label: 'КОНВЕЙЕР' };
-    }
-    var tw = (g && g.towers) || [];
-    var need = r * 2 + TOWER_GAP;
-    for (var i = 0; i < tw.length; i++) {
-      if (tw[i] === ignoreTower) continue;
-      var dx = x - tw[i].x, dy = y - tw[i].y;
-      if (dx * dx + dy * dy < need * need) {
-        return { ok: false, code: 'tower', label: 'МЕСТО ЗАНЯТО' };
+    var rows = (L.path && L.path.rows) || [];
+    var gap = rows.length > 1 ? rows[1] - rows[0] : 0;
+    // Если трассы ещё нет (меню), берём условный шаг.
+    if (!(gap > 0)) gap = Math.max(2 * r + TOWER_GAP + 6, Math.min(W, H) * 0.16);
+    var minSide = 2 * r + TOWER_GAP + 1;
+    var m = Math.max(1, Math.floor(gap / minSide));
+    var S = gap / m;
+    var x0 = W * 0.5;
+    var y0 = (rows.length > 1) ? rows[0] + gap * 0.5 : top + gap * 0.9;
+    var kMin = Math.round((0 - x0) / S), kMax = Math.round((W - x0) / S);
+    var jMin = Math.round((0 - y0) / S), jMax = Math.round((H - y0) / S);
+    var cols = kMax - kMin + 1, rws = jMax - jMin + 1;
+    var cells = new Array(cols * rws);
+    var free = [];
+    var segs = (L.path && L.path.segs) || [];
+    var trackDist = roadHalf + TRACK_GAP + r;
+    for (var j = jMin; j <= jMax; j++) {
+      for (var k = kMin; k <= kMax; k++) {
+        var cx = x0 + k * S, cy = y0 + j * S;
+        var status = 'free';
+        if (cx < r + 6 || cx > W - r - 6 || cy < top + r || cy > bottom - r) status = 'edge';
+        else if (segs.length && distToPath(cx, cy) < trackDist) status = 'track';
+        var cell = { k: k, j: j, x: cx, y: cy, status: status };
+        cells[(j - jMin) * cols + (k - kMin)] = cell;
+        if (status === 'free') free.push(cell);
       }
     }
-    return { ok: true, code: 'ok', label: '' };
+    gridCache = {
+      w: W, h: H, top: top, bottom: bottom, padR: r, roadHalf: roadHalf,
+      rev: (L.path && L.path.rev) || 0,
+      S: S, m: m, x0: x0, y0: y0, kMin: kMin, kMax: kMax, jMin: jMin, jMax: jMax,
+      cols: cols, rows: rws, cells: cells, free: free
+    };
+    return gridCache;
+  }
+
+  L.towerGrid = function () {
+    var gc = gridCache;
+    if (gc && gc.w === L.W && gc.h === L.H && gc.padR === L.towerPadRadius() &&
+      gc.top === (L.fieldTop != null ? L.fieldTop : 80) &&
+      gc.bottom === ((L.damageY || L.H) - 4) &&
+      gc.rev === ((L.path && L.path.rev) || 0)) {
+      return gc;
+    }
+    return buildTowerGrid();
   };
 
-  // «Магнит» для удобства: если тап/курсор совсем рядом со свободным местом
-  // (у кромки трассы или у границы соседней турели), но чуть заходит в
-  // запретную зону, подбираем ближайшую допустимую точку. Внутри самой
-  // трассы и по центру чужих турелей магнит не работает — там честный отказ.
+  // Ячейка сетки, в квадрат которой попадает точка (ближайший центр).
+  L.cellAt = function (x, y) {
+    if (!isFinite(x) || !isFinite(y)) return null;
+    var gr = L.towerGrid();
+    var k = Math.round((x - gr.x0) / gr.S);
+    var j = Math.round((y - gr.y0) / gr.S);
+    if (k < gr.kMin || k > gr.kMax || j < gr.jMin || j > gr.jMax) return null;
+    return gr.cells[(j - gr.jMin) * gr.cols + (k - gr.kMin)] || null;
+  };
+
+  // Проверка точки: можно ли занять ячейку под точкой? Возвращает и центр
+  // ячейки (x, y), куда встанет турель. ignoreTower — сама турель при
+  // пересчёте после ресайза.
+  L.placeInfo = function (x, y, ignoreTower) {
+    var rx = isFinite(x) ? x : 0, ry = isFinite(y) ? y : 0;
+    var cell = L.cellAt(x, y);
+    if (!cell) return { ok: false, code: 'edge', label: 'КРАЙ ПОЛЯ', x: rx, y: ry };
+    if (cell.status === 'edge') return { ok: false, code: 'edge', label: 'КРАЙ ПОЛЯ', x: cell.x, y: cell.y };
+    if (cell.status === 'track') return { ok: false, code: 'track', label: 'КОНВЕЙЕР', x: cell.x, y: cell.y };
+    var g = L.game;
+    var tw = (g && g.towers) || [];
+    var need = L.towerPadRadius() * 2 + TOWER_GAP;
+    for (var i = 0; i < tw.length; i++) {
+      if (tw[i] === ignoreTower) continue;
+      var dx = cell.x - tw[i].x, dy = cell.y - tw[i].y;
+      if (dx * dx + dy * dy < need * need) {
+        return { ok: false, code: 'tower', label: 'МЕСТО ЗАНЯТО', x: cell.x, y: cell.y };
+      }
+    }
+    return { ok: true, code: 'ok', label: '', x: cell.x, y: cell.y };
+  };
+
+  // Привязка тапа/курсора к ячейке: центр ячейки под точкой плюс результат
+  // проверки. Вся «щедрость» тапа — в размере квадрата ячейки.
   L.snapPlace = function (x, y) {
     var info = L.placeInfo(x, y);
-    if (info.ok) return { x: x, y: y, info: info };
-    var r = L.towerPadRadius();
-    var snapR = r + 9;
-    if (info.code === 'track') {
-      var roadHalf = clamp(Math.min(L.W, L.H) * 0.058, 30, 58) * 0.5;
-      if (distToPath(x, y) < roadHalf + 1) return { x: x, y: y, info: info };
-    } else if (info.code === 'edge') {
-      var top = L.fieldTop != null ? L.fieldTop : 80;
-      var bottom = (L.damageY || L.H) - 4;
-      if (x < r * 0.6 || x > L.W - r * 0.6 || y < top + r * 0.6 || y > bottom - r * 0.6) {
-        return { x: x, y: y, info: info };
-      }
-    }
-    for (var ring = 1; ring <= 6; ring++) {
-      var rad = snapR * ring / 6;
-      var n = 16 + ring * 6;
-      for (var k = 0; k < n; k++) {
-        var a = (k / n) * Math.PI * 2;
-        var cx = x + Math.cos(a) * rad;
-        var cy = y + Math.sin(a) * rad;
-        if (L.placeInfo(cx, cy).ok) {
-          return { x: cx, y: cy, info: { ok: true, code: 'ok', label: '' } };
-        }
-      }
-    }
-    return { x: x, y: y, info: info };
+    return { x: info.x != null ? info.x : x, y: info.y != null ? info.y : y, info: info };
   };
 
   // Активен ли сейчас режим подбора места (для подсветки границ).
@@ -1354,72 +1394,42 @@
     return pads;
   };
 
-  // После ресайза/поворота экрана возвращаем турели в допустимые места
-  // рядом с их прежним относительным положением.
+  // После ресайза/поворота экрана возвращаем турели в допустимые ячейки
+  // сетки рядом с их прежним относительным положением.
   L.relayoutTowers = function () {
     var g = L.game;
     var tw = (g && g.towers) || [];
-    if (!tw.length) {
-      L.towerRev = (L.towerRev || 0) + 1;
-      return;
-    }
-    var r = L.towerPadRadius();
-    var top = (L.fieldTop != null ? L.fieldTop : 80) + r;
-    var step = Math.max(4, r * 0.55);
+    L.towerRev = (L.towerRev || 0) + 1;
+    if (!tw.length) return;
+    var free = L.towerGrid().free;
     for (var i = 0; i < tw.length; i++) {
       var t = tw[i];
-      var nx = (t.nx != null) ? t.nx : t.x / Math.max(1, L.W);
-      var ny = (t.ny != null) ? t.ny : t.y / Math.max(1, L.H);
-      var baseX = clamp(nx * L.W, r + 6, L.W - r - 6);
-      var baseY = clamp(ny * L.H, top, L.damageY - r - 4);
-      var found = null;
-      if (L.placeInfo(baseX, baseY, t).ok) {
-        found = { x: baseX, y: baseY };
+      // Ячейка под прежней точкой (или ближайшая к ней) свободна — встаём в неё.
+      var cur = L.placeInfo(t.x, t.y, t);
+      if (cur.ok) {
+        t.x = cur.x;
+        t.y = cur.y;
       } else {
-        for (var ring = 1; ring <= 28 && !found; ring++) {
-          var rad = ring * step;
-          var n = Math.max(8, ring * 8);
-          for (var a = 0; a < n; a++) {
-            var ang = (a / n) * Math.PI * 2;
-            var cx = baseX + Math.cos(ang) * rad;
-            var cy = baseY + Math.sin(ang) * rad;
-            if (L.placeInfo(cx, cy, t).ok) { found = { x: cx, y: cy }; break; }
-          }
-        }
-      }
-      if (found) {
-        t.x = found.x;
-        t.y = found.y;
-        t.nx = t.x / Math.max(1, L.W);
-        t.ny = t.y / Math.max(1, L.H);
-      }
-    }
-    // Страховка: если рядом совсем нет места (например, после поворота
-    // экрана), ищем ближайшую свободную точку по всему полю.
-    for (var j = 0; j < tw.length; j++) {
-      var t2 = tw[j];
-      if (L.placeInfo(t2.x, t2.y, t2).ok) continue;
-      var bx = clamp(t2.nx * L.W, r + 6, L.W - r - 6);
-      var by = clamp(t2.ny * L.H, top, L.damageY - r - 4);
-      var best2 = null, bestD = Infinity;
-      for (var gy = top; gy <= L.damageY - r - 4; gy += step * 1.5) {
-        for (var gx = r + 6; gx <= L.W - r - 6; gx += step * 1.5) {
-          var ddx = gx - bx, ddy = gy - by;
+        // Иначе — ближайшая свободная ячейка к прежнему относительному месту.
+        var tx = t.nx * L.W, ty = t.ny * L.H;
+        var best = null, bestD = Infinity;
+        for (var c = 0; c < free.length; c++) {
+          var cell = free[c];
+          var ddx = cell.x - tx, ddy = cell.y - ty;
           var dd = ddx * ddx + ddy * ddy;
           if (dd >= bestD) continue;
-          if (!L.placeInfo(gx, gy, t2).ok) continue;
+          if (!L.placeInfo(cell.x, cell.y, t).ok) continue;
           bestD = dd;
-          best2 = { x: gx, y: gy };
+          best = cell;
+        }
+        if (best) {
+          t.x = best.x;
+          t.y = best.y;
         }
       }
-      if (best2) {
-        t2.x = best2.x;
-        t2.y = best2.y;
-        t2.nx = t2.x / Math.max(1, L.W);
-        t2.ny = t2.y / Math.max(1, L.H);
-      }
+      t.nx = t.x / Math.max(1, L.W);
+      t.ny = t.y / Math.max(1, L.H);
     }
-    L.towerRev = (L.towerRev || 0) + 1;
   };
 
   /* ── canvas sizing ─────────────────────────────────────────────────────── */
