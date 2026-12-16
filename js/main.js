@@ -30,8 +30,10 @@
     L.pointer.x = p.x;
     L.pointer.y = p.y;
     L.pointer.active = true;
-    canvas.style.cursor = (L.game.state === 'playing' && L.pickDataAt && L.pickDataAt(p.x, p.y))
-      ? 'pointer' : '';
+    var playing = L.game.state === 'playing';
+    var overData = playing && L.pickDataAt && L.pickDataAt(p.x, p.y);
+    var overTower = playing && L.padIndexAt && L.padIndexAt(p.x, p.y) >= 0;
+    canvas.style.cursor = (overData || overTower) ? 'pointer' : (playing ? 'crosshair' : '');
   }, { passive: true });
 
   canvas.addEventListener('pointerleave', function () {
@@ -44,9 +46,11 @@
     var p = pointerPos(e);
     L.pointer.x = p.x;
     L.pointer.y = p.y;
-    L.pointer.active = true;
+    // На тач-экранах нет наведения: активный «призрак» показывает только
+    // выбранную точку под постройку (g.place).
+    L.pointer.active = e.pointerType !== 'touch';
 
-    // В чистом TD тап только выбирает площадку и открывает панель башни.
+    // В чистом TD тап выбирает турель, свободное место под башню или пакет.
     if (L.tapCanvas) L.tapCanvas(p.x, p.y);
 
     if (e.pointerType === 'touch') e.preventDefault();
@@ -182,15 +186,14 @@
         L.openGacha();
       } else if (code === 'KeyP' || code === 'Escape') {
         e.preventDefault();
-        if (L.game.selected >= 0) L.closeTowerPanel();
+        if (L.game.selected >= 0 || L.game.place) L.closeTowerPanel();
         else L.pauseGame();
       } else if (/^Digit[1-9]$/.test(code) || /^Numpad[1-9]$/.test(code)) {
         e.preventDefault();
-        var slot = parseInt(code.slice(-1), 10) - 1;
-        L.selectPad(slot);
+        L.selectTowerByIndex(parseInt(code.slice(-1), 10) - 1);
       } else if (code === 'Digit0' || code === 'Numpad0') {
         e.preventDefault();
-        L.selectPad(9);
+        L.selectTowerByIndex(9);
       }
       return;
     }
@@ -289,6 +292,14 @@
   function boot() {
     L.resize();
     L.initUI();
+    if (L.refreshFieldTop) L.refreshFieldTop();
+
+    // После загрузки шрифтов HUD может стать выше — уточняем границу поля.
+    if (document.fonts && document.fonts.ready && document.fonts.ready.then) {
+      document.fonts.ready.then(function () {
+        if (L.refreshFieldTop) L.refreshFieldTop();
+      });
+    }
 
     // Небольшой отладочный API — удобно для скриншотов и проверки механик.
     L.debug = {
@@ -296,8 +307,15 @@
       boss: function (type) { return L.spawnBoss(type); },
       event: function (name) { L.forceEvent(name); },
       wave: function () { L.startWave(); },
-      build: function (slot, type) { return L.buildTower(slot, type); },
+      build: function (x, y, type) { return L.buildTowerAt(x, y, type); },
+      buildAt: function (x, y, type) { return L.buildTowerAt(x, y, type); },
+      buildTap: function (x, y, type) { return L.tapCanvas(x, y) && L.buildTower(type); },
+      tap: function (x, y) { return L.tapCanvas(x, y); },
+      placeInfo: function (x, y) { return L.placeInfo(x, y); },
+      pads: function () { return L.towerPads(); },
+      select: function (slot) { return L.selectTower(slot); },
       upgrade: function (slot) { return L.upgradeTower(slot); },
+      sell: function (slot) { return L.sellTower(slot); },
       energy: function (n) { L.game.energy = n; L.updateHud(true); },
       coins: function (n) { return L.addCoins(n == null ? 50 : n); },
       sparks: function (n) { return L.addSparks ? L.addSparks(n == null ? 10 : n) : 0; },

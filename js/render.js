@@ -652,6 +652,48 @@
     return true;
   }
 
+  // Контур запретной зоны вокруг конвейера (граница, за которую нельзя
+  // ставить турели). Рисуем один раз в offscreen-канвас как тонкую линию:
+  // широкий штрих минус внутренний — остаётся только внешняя кромка.
+  var zoneArt = null;
+
+  function getZoneArt() {
+    var padR = L.towerPadRadius();
+    var rev = (L.path && L.path.rev) || 0;
+    if (zoneArt && zoneArt.w === L.W && zoneArt.h === L.H && zoneArt.rev === rev && zoneArt.r === padR) {
+      return zoneArt.canvas;
+    }
+    var cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.round(L.W));
+    cv.height = Math.max(1, Math.round(L.H));
+    var c = cv.getContext('2d');
+    var segs = L.path && L.path.segs;
+    if (c && segs && segs.length) {
+      var width = L.clamp(Math.min(L.W, L.H) * 0.058, 30, 58);
+      var gap = L.TRACK_GAP != null ? L.TRACK_GAP : 2;
+      var outer = width + (gap + padR) * 2 + 2;
+      var trace = function () {
+        c.beginPath();
+        c.moveTo(segs[0].x1, segs[0].y1);
+        for (var i = 0; i < segs.length; i++) c.lineTo(segs[i].x2, segs[i].y2);
+      };
+      c.lineCap = 'round';
+      c.lineJoin = 'round';
+      trace();
+      c.strokeStyle = 'rgba(255,77,141,.95)';
+      c.lineWidth = outer;
+      c.stroke();
+      c.globalCompositeOperation = 'destination-out';
+      trace();
+      c.strokeStyle = '#000';
+      c.lineWidth = outer - 3.4;
+      c.stroke();
+      c.globalCompositeOperation = 'source-over';
+      zoneArt = { w: L.W, h: L.H, rev: rev, r: padR, canvas: cv };
+    }
+    return cv;
+  }
+
   function drawTrack(t) {
     if (!L.path || !L.path.segs.length) return;
 
@@ -680,6 +722,15 @@
     ctx.strokeStyle = '#05111f';
     ctx.lineWidth = Math.max(8, width - 5);
     ctx.stroke();
+
+    // Режим выбора места: тонкий пульсирующий контур запретной зоны
+    // вокруг конвейера — граница, за которую турель не поставить.
+    if (L.placementActive && L.placementActive()) {
+      ctx.save();
+      ctx.globalAlpha = 0.62 + 0.24 * Math.sin(t * 3.4);
+      ctx.drawImage(getZoneArt(), 0, 0, L.W, L.H);
+      ctx.restore();
+    }
 
     // Бегущая разметка по центру — лёд едет «поровозиком».
     ctx.setLineDash([7, 17]);
@@ -1624,13 +1675,6 @@
 
   /* ── башни ─────────────────────────────────────────────────────────────── */
 
-  function towerById(list, slot) {
-    for (var i = 0; i < list.length; i++) {
-      if (list[i].slot === slot) return list[i];
-    }
-    return null;
-  }
-
   function drawCryo(def, pad, t) {
     ctx.save();
     ctx.translate(0, 0);
@@ -2121,131 +2165,273 @@
     }
   }
 
+  function drawTowerRange(tower, types) {
+    var isAmp = tower.type === 'amp';
+    var range = isAmp && L.ampAuraRadius
+      ? L.ampAuraRadius(tower)
+      : (L.towerRange ? L.towerRange(tower) : 0);
+    if (!(range > 0)) return;
+    var auraCol = types[tower.type] ? types[tower.type].color : '#7de8ff';
+    ctx.save();
+    ctx.globalAlpha = isAmp ? 0.05 : 0.1;
+    ctx.fillStyle = auraCol;
+    ctx.beginPath();
+    ctx.arc(tower.x, tower.y, range, 0, TAU);
+    ctx.fill();
+    ctx.globalAlpha = isAmp ? 0.16 : 0.4;
+    ctx.strokeStyle = auraCol;
+    ctx.lineWidth = isAmp ? 0.9 : 1.1;
+    ctx.setLineDash([5, 8]);
+    ctx.beginPath();
+    ctx.arc(tower.x, tower.y, range, 0, TAU);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  function drawTowerFigure(tower, t, types) {
+    var def = types[tower.type] || { color: '#7de8ff', name: 'БАШНЯ' };
+    var stats = L.towerStats ? L.towerStats(tower) : { cd: 1, dmg: 1 };
+    var lvl = tower.level || 1;
+    var pad = { x: tower.x, y: tower.y, r: L.towerPadRadius() };
+
+    ctx.save();
+
+    // Гнездо.
+    ctx.beginPath();
+    ctx.arc(pad.x, pad.y, pad.r, 0, TAU);
+    ctx.fillStyle = 'rgba(7,24,40,.9)';
+    ctx.fill();
+    ctx.strokeStyle = def.color;
+    ctx.globalAlpha = 0.72;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    ctx.globalAlpha = 0.45;
+    ctx.beginPath();
+    ctx.arc(pad.x, pad.y, pad.r * 0.66, 0, TAU);
+    ctx.strokeStyle = def.color;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Башня смотрит в сторону цели.
+    ctx.save();
+    ctx.translate(pad.x, pad.y);
+    ctx.rotate((tower.aim || -Math.PI / 2) + Math.PI / 2);
+    ctx.globalCompositeOperation = 'lighter';
+    towerFigure(def, pad, t, tower);
+    ctx.restore();
+
+    // Кольцо перезарядки: ровно по фактическому кулдауну башни.
+    var cdTotal = Math.max(0.01, stats.cd || 0.01);
+    var ready = 1 - Math.max(0, Math.min(1, (tower.cd || 0) / cdTotal));
+    ctx.globalAlpha = 0.75;
+    ctx.strokeStyle = def.color;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.arc(pad.x, pad.y, pad.r + 3.5, -Math.PI / 2, -Math.PI / 2 + TAU * ready);
+    ctx.stroke();
+
+    // Пипсы уровня.
+    for (var p = 0; p < 3; p++) {
+      ctx.globalAlpha = p < lvl ? 1 : 0.22;
+      ctx.fillStyle = p < lvl ? (lvl >= 3 ? '#ffcf5c' : def.color) : 'rgba(164,139,255,.7)';
+      ctx.beginPath();
+      ctx.arc(pad.x + (p - 1) * 6, pad.y + pad.r + 7, 1.7, 0, TAU);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
   function drawTowers(t) {
     var g = L.game;
     if (g.state === 'menu' || g.state === 'over') return;
-    if (!L.towerPads) return;
 
-    var pads = L.towerPads();
     var types = L.towerTypes || {};
-    var minCost = types.pulse ? types.pulse.cost : 10;
-    var canBuild = (g.energy || 0) >= minCost;
-    var anyTower = (g.towers || []).length > 0;
+    var list = g.towers || [];
+    var padR = L.towerPadRadius ? L.towerPadRadius() : 16;
 
-    for (var i = 0; i < pads.length; i++) {
-      var pad = pads[i];
-      var tower = towerById(g.towers || [], i);
-      var selected = g.selected === i;
-
-      if (tower && (selected || tower.type === 'amp')) {
-        var isAmp = tower.type === 'amp';
-        var range = isAmp && L.ampAuraRadius
-          ? L.ampAuraRadius(tower)
-          : (L.towerRange ? L.towerRange(tower) : 0);
-        // Ауру амплифаера видно и без выделения — так понятно, кого она накрывает.
-        var auraCol = types[tower.type] ? types[tower.type].color : '#7de8ff';
-        ctx.save();
-        ctx.globalAlpha = selected ? 0.1 : (isAmp ? 0.05 : 0);
-        ctx.fillStyle = auraCol;
-        ctx.beginPath();
-        ctx.arc(pad.x, pad.y, range, 0, TAU);
-        ctx.fill();
-        ctx.globalAlpha = selected ? 0.4 : (isAmp ? 0.16 : 0);
-        ctx.strokeStyle = auraCol;
-        ctx.lineWidth = isAmp && !selected ? 0.9 : 1.1;
-        ctx.setLineDash([5, 8]);
-        ctx.beginPath();
-        ctx.arc(pad.x, pad.y, range, 0, TAU);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.restore();
-      }
-
-      ctx.save();
-
-      if (!tower) {
-        ctx.globalAlpha = canBuild ? 0.92 : 0.45;
-        ctx.strokeStyle = canBuild ? 'rgba(92,255,192,.7)' : 'rgba(255,207,92,.5)';
-        ctx.lineWidth = selected ? 2 : 1.2;
-        ctx.setLineDash([3, 4]);
-        ctx.beginPath();
-        ctx.arc(pad.x, pad.y, pad.r, 0, TAU);
-        ctx.stroke();
-        ctx.setLineDash([]);
-
-        ctx.fillStyle = canBuild ? 'rgba(92,255,192,.95)' : 'rgba(255,207,92,.8)';
-        ctx.font = '700 15px "JetBrains Mono", monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('+', pad.x, pad.y - 4);
-
-        ctx.globalAlpha = canBuild ? 0.7 : 0.45;
-        ctx.fillStyle = canBuild ? '#8df0ff' : '#ffcf5c';
-        ctx.font = '700 8px "JetBrains Mono", monospace';
-        ctx.fillText(minCost + '⚡', pad.x, pad.y + 10);
-      } else {
-        var def = types[tower.type] || { color: '#7de8ff', name: 'БАШНЯ' };
-        var stats = L.towerStats ? L.towerStats(tower) : { cd: 1, dmg: 1 };
-        var lvl = tower.level || 1;
-
-        // Гнездо.
-        ctx.beginPath();
-        ctx.arc(pad.x, pad.y, pad.r, 0, TAU);
-        ctx.fillStyle = 'rgba(7,24,40,.9)';
-        ctx.fill();
-        ctx.strokeStyle = selected ? '#ffffff' : def.color;
-        ctx.globalAlpha = selected ? 0.95 : 0.72;
-        ctx.lineWidth = selected ? 2 : 1.4;
-        ctx.stroke();
-
-        ctx.globalAlpha = 0.45;
-        ctx.beginPath();
-        ctx.arc(pad.x, pad.y, pad.r * 0.66, 0, TAU);
-        ctx.strokeStyle = def.color;
-        ctx.lineWidth = 1;
-        ctx.stroke();
-
-        // Башня смотрит в сторону цели.
-        ctx.save();
-        ctx.translate(pad.x, pad.y);
-        ctx.rotate((tower.aim || -Math.PI / 2) + Math.PI / 2);
-        ctx.globalCompositeOperation = 'lighter';
-        towerFigure(def, pad, t, tower);
-        ctx.restore();
-
-        // Кольцо перезарядки: ровно по фактическому кулдауну башни.
-        var cdTotal = Math.max(0.01, stats.cd || 0.01);
-        var ready = 1 - Math.max(0, Math.min(1, (tower.cd || 0) / cdTotal));
-        ctx.globalAlpha = 0.75;
-        ctx.strokeStyle = def.color;
-        ctx.lineWidth = 2.2;
-        ctx.beginPath();
-        ctx.arc(pad.x, pad.y, pad.r + 3.5, -Math.PI / 2, -Math.PI / 2 + TAU * ready);
-        ctx.stroke();
-
-        // Пипсы уровня.
-        for (var p = 0; p < 3; p++) {
-          ctx.globalAlpha = p < lvl ? 1 : 0.22;
-          ctx.fillStyle = p < lvl ? (lvl >= 3 ? '#ffcf5c' : def.color) : 'rgba(164,139,255,.7)';
-          ctx.beginPath();
-          ctx.arc(pad.x + (p - 1) * 6, pad.y + pad.r + 7, 1.7, 0, TAU);
-          ctx.fill();
-        }
-      }
-
-      ctx.restore();
+    // Аура/радиус выбранной турели.
+    for (var i = 0; i < list.length; i++) {
+      if (g.selected === list[i].slot) drawTowerRange(list[i], types);
     }
 
-    if (!anyTower && g.elapsed < 20 && pads.length) {
+    for (var j = 0; j < list.length; j++) {
+      var tower = list[j];
+      drawTowerFigure(tower, t, types);
+      if (g.selected === tower.slot) {
+        ctx.save();
+        ctx.globalAlpha = 0.95;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(tower.x, tower.y, padR, 0, TAU);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    if (!list.length && g.elapsed < 20) {
       ctx.save();
       ctx.globalAlpha = 0.72 + Math.sin(t * 3) * 0.12;
       ctx.fillStyle = '#8df0ff';
       ctx.font = '700 9px "JetBrains Mono", monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('ТАП ПО ПЛОЩАДКЕ · ВЫБЕРИ БАШНЮ', L.W / 2, pads[0].y - pads[0].r - 24);
+      ctx.fillText('ТАП ПО СВОБОДНОМУ МЕСТУ · ВЫБЕРИ БАШНЮ', L.W / 2, (L.fieldTop || 80) + 26);
       ctx.restore();
     }
+  }
+
+  function drawPlaceTag(x, y, text) {
+    ctx.save();
+    ctx.font = '700 8px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    var w = ctx.measureText(text).width + 12;
+    var bx = L.clamp(x - w / 2, 4, Math.max(4, L.W - 4 - w));
+    var by = Math.min(L.H - 18, y - 8);
+    ctx.fillStyle = 'rgba(4,10,22,.86)';
+    roundRect(bx, by, w, 16, 5);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,77,141,.5)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#ff9dbb';
+    ctx.fillText(text, bx + w / 2, by + 8);
+    ctx.restore();
+  }
+
+  function drawGhost(x, y, info, strong, t) {
+    var r = L.towerPadRadius();
+    ctx.save();
+    if (info.ok) {
+      ctx.globalAlpha = strong ? 0.95 : 0.62;
+      ctx.fillStyle = 'rgba(92,255,192,.14)';
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, TAU);
+      ctx.fill();
+      ctx.strokeStyle = '#5cffc0';
+      ctx.lineWidth = strong ? 2.2 : 1.5;
+      ctx.setLineDash([5, 5]);
+      ctx.lineDashOffset = strong ? -t * 16 : 0;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, TAU);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.lineDashOffset = 0;
+      ctx.globalAlpha = strong ? 0.55 : 0.34;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(x, y, r * 0.62, 0, TAU);
+      ctx.stroke();
+      ctx.globalAlpha = strong ? 0.95 : 0.7;
+      ctx.fillStyle = '#5cffc0';
+      ctx.font = '700 ' + Math.max(12, Math.round(r * 0.95)) + 'px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('+', x, y);
+      if (strong) {
+        ctx.globalAlpha = 0.3 + 0.16 * Math.sin(t * 4);
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(x, y, r + 5 + Math.sin(t * 4) * 1.6, 0, TAU);
+        ctx.stroke();
+      }
+    } else {
+      ctx.globalAlpha = strong ? 0.95 : 0.72;
+      ctx.fillStyle = 'rgba(255,77,141,.16)';
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, TAU);
+      ctx.fill();
+      ctx.strokeStyle = '#ff4d8d';
+      ctx.lineWidth = strong ? 2.2 : 1.5;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, TAU);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      var k = r * 0.4;
+      ctx.beginPath();
+      ctx.moveTo(x - k, y - k);
+      ctx.lineTo(x + k, y + k);
+      ctx.moveTo(x + k, y - k);
+      ctx.lineTo(x - k, y + k);
+      ctx.stroke();
+      if (info.label) drawPlaceTag(x, y + r + 14, info.label);
+    }
+    ctx.restore();
+  }
+
+  function drawPlacement(t) {
+    var g = L.game;
+    if (g.state !== 'playing') return;
+    var top = L.fieldTop != null ? L.fieldTop : 80;
+    var inField = L.pointer && L.pointer.active &&
+      L.pointer.x >= 0 && L.pointer.x <= L.W &&
+      L.pointer.y >= top - 20 && L.pointer.y <= L.damageY + 4;
+    var showBounds = !!(g.place || inField || (g.deny && g.deny.t > 0));
+    if (!showBounds) return;
+
+    var r = L.towerPadRadius();
+    var list = g.towers || [];
+    var pulse = 0.55 + 0.25 * Math.sin(t * 3.2);
+
+    ctx.save();
+
+    // Границы уже стоящих турелей — сюда нельзя ставить новые.
+    for (var i = 0; i < list.length; i++) {
+      var tw = list[i];
+      ctx.globalAlpha = pulse * 0.55;
+      ctx.strokeStyle = 'rgba(125,232,255,.8)';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([3, 5]);
+      ctx.beginPath();
+      ctx.arc(tw.x, tw.y, r + 2, 0, TAU);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+
+    // Призрак под курсором (мышь/трекпад).
+    if (inField) {
+      var overData = L.pickDataAt && L.pickDataAt(L.pointer.x, L.pointer.y);
+      var overTower = L.padIndexAt && L.padIndexAt(L.pointer.x, L.pointer.y) >= 0;
+      if (!overData && !overTower) {
+        var snap = L.snapPlace ? L.snapPlace(L.pointer.x, L.pointer.y) : { x: L.pointer.x, y: L.pointer.y, info: L.placeInfo(L.pointer.x, L.pointer.y) };
+        var dx = g.place ? snap.x - g.place.x : 100;
+        var dy = g.place ? snap.y - g.place.y : 100;
+        if (!g.place || dx * dx + dy * dy > 144) {
+          drawGhost(snap.x, snap.y, snap.info, false, t);
+        }
+      }
+    }
+
+    // Выбранная точка под будущую турель.
+    if (g.place) {
+      drawGhost(g.place.x, g.place.y, L.placeInfo(g.place.x, g.place.y), true, t);
+    }
+
+    // Вспышка отказа: тап пришёлся на конвейер, турель или край поля.
+    if (g.deny && g.deny.t > 0) {
+      var d = g.deny;
+      var kk = 1 - d.t;
+      ctx.globalAlpha = Math.min(1, d.t) * 0.85;
+      ctx.strokeStyle = '#ff4d8d';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, r * (1 + kk * 0.9), 0, TAU);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(d.x - r * 0.4, d.y - r * 0.4);
+      ctx.lineTo(d.x + r * 0.4, d.y + r * 0.4);
+      ctx.moveTo(d.x + r * 0.4, d.y - r * 0.4);
+      ctx.lineTo(d.x - r * 0.4, d.y + r * 0.4);
+      ctx.stroke();
+      if (d.reason) drawPlaceTag(d.x, d.y + r + 14, d.reason);
+    }
+
+    ctx.restore();
   }
 
 
@@ -2270,6 +2456,7 @@
     drawEventHints(t);
     drawShards(t);
     drawTowers(t);
+    drawPlacement(t);
     drawShots();
     drawParticles();
     drawBolts();

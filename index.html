@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>ЛЕДОКОЛ — зимний деплой</title>
-  <meta name="description" content="ЛЕДОКОЛ — зимний tower defense: строй башни вдоль трассы, собирай 16 видов турелей через гачу и не дай цифровому льду заморозить релизный сервер.">
+  <meta name="description" content="ЛЕДОКОЛ — зимний tower defense: ставь башни в свободных местах вдоль трассы, собирай 16 видов турелей через гачу и не дай цифровому льду заморозить релизный сервер.">
   <meta name="theme-color" content="#040914">
   <meta property="og:title" content="ЛЕДОКОЛ — зимний tower defense">
   <meta property="og:description" content="Строй оборону, улучшай башни и спаси релиз. Tower defense на GitHub Pages.">
@@ -18,7 +18,7 @@
 </head>
 <body data-muted="false" data-state="menu">
   <main class="app" id="app">
-    <canvas id="game" aria-label="Игровое поле: строй башни на площадках, чтобы защитить сервер от цифрового льда"></canvas>
+    <canvas id="game" aria-label="Игровое поле: строй башни в свободных местах вдоль трассы, чтобы защитить сервер от цифрового льда"></canvas>
 
     <!-- ── HUD ───────────────────────────────────────────────────── -->
     <div class="hud" id="hud" aria-hidden="true">
@@ -91,11 +91,11 @@
           <span class="heat__pct" id="actionPct">18с</span>
         </button>
 
-        <div class="hud__tip">ТАП ПО ПЛОЩАДКЕ → БАШНЯ · <kbd>1</kbd>–<kbd>9</kbd> ПЛОЩАДКИ · <kbd>G</kbd> ГАЧА</div>
+        <div class="hud__tip">ТАП ПО СВОБОДНОМУ МЕСТУ → БАШНЯ · <kbd>1</kbd>–<kbd>9</kbd> ТУРЕЛИ · <kbd>G</kbd> ГАЧА</div>
       </div>
     </div>
 
-    <!-- ── Панель площадки ───────────────────────────────────────── -->
+    <!-- ── Панель турели ───────────────────────────────────────── -->
     <div class="tower-panel" id="towerPanel" aria-hidden="true"></div>
 
     <!-- ── Баннер волны ──────────────────────────────────────────── -->
@@ -107,7 +107,7 @@
     <!-- ── Подсказка новичку ─────────────────────────────────────── -->
     <div class="toast" id="toast" aria-hidden="true">
       <span class="toast__icon">▲</span>
-      <span class="toast__text">Лёд идёт по трассе к firewall. Тапни площадку рядом и построй башню. <b>⚡</b> — энергия сектора: только постройка и прокачка здесь и сейчас. <b>◈</b> — монеты на гачу, <b>✦</b> — искры на постоянный арсенал. Башни стреляют сами.</span>
+      <span class="toast__text">Лёд идёт по трассе к firewall. Тапни свободное место рядом с трассой и построй башню — на конвейер и поверх других турелей ставить нельзя. <b>⚡</b> — энергия сектора: только постройка и прокачка здесь и сейчас. <b>◈</b> — монеты на гачу, <b>✦</b> — искры на постоянный арсенал. Башни стреляют сами.</span>
     </div>
 
     <!-- ── Стартовый экран ───────────────────────────────────────── -->
@@ -150,7 +150,7 @@
           <span>РЕКОРД <b id="menuBest">0</b></span>
           <span>ИСКРЫ <b id="menuSparks">0</b></span>
           <span>ЗВЁЗДЫ <b id="menuStars">0/36</b></span>
-          <span class="keys"><kbd>SPACE</kbd> волна/удар · <kbd>G</kbd> гача · <kbd>1</kbd>–<kbd>9</kbd> площадки · <kbd>P</kbd> пауза</span>
+          <span class="keys"><kbd>SPACE</kbd> волна/удар · <kbd>G</kbd> гача · <kbd>1</kbd>–<kbd>9</kbd> турели · <kbd>P</kbd> пауза</span>
           <button class="link-btn" id="btnSoundMenu" type="button">звук: вкл</button>
         </div>
       </div>

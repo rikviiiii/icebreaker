@@ -184,6 +184,8 @@
   L.shardR = 20;
   L.time = 0;
   L.hudScale = 1;
+  L.fieldTop = 80;
+  L.towerRev = 0;
 
   L.bg = { stars: [], flakes: [], columns: [], blobs: [] };
   L.shards = [];
@@ -206,6 +208,8 @@
     coins: 32,
     towers: [],
     selected: -1,
+    place: null,
+    deny: null,
     wave: 1,
     waveT: 0,
     buildT: 18,
@@ -1067,19 +1071,22 @@
 
     var level = (L.game && L.game.level) | 0;
     var spec = ROUTES[(Math.max(1, level) - 1) % ROUTES.length];
-    // Пять рядов помещаются только на достаточно высоком полотне.
-    var tall = (bottom - top) >= 400;
-    var rowsN = spec.rows > 4 && !tall ? 4 : spec.rows;
-    var insets = spec.rows === rowsN ? spec.insets : spec.insets.slice(0, rowsN);
-
     var left = Math.max(28, W * 0.07);
     var right = W - left;
     var span = right - left;
     var xc = W * 0.5;
 
-    var gap = (bottom - top) / (rowsN + 0.55);
     var roadW = clamp(Math.min(W, H) * 0.058, 30, 58);
-    var drop = Math.max(18, roadW * 0.62);
+    // Пять рядов помещаются, только если в коридорах между рядами
+    // остаётся место для турели с зазором от трассы — иначе 4 ряда.
+    var padR0 = L.towerPadRadius();
+    var minGap5 = roadW + padR0 * 2 + 12;
+    var rowsN = spec.rows > 4 && ((bottom - top) / 5.55 < minGap5) ? 4 : spec.rows;
+    var insets = spec.rows === rowsN ? spec.insets : spec.insets.slice(0, rowsN);
+    var gap = (bottom - top) / (rowsN + 0.55);
+    // Финальная полка идёт НИЖЕ последнего ряда с зазором в целую ширину
+    // трассы плюс просвет: иначе спуск визуально слипается с рядом.
+    var drop = roadW + clamp(roadW * 0.2, 6, 12);
 
     var rows = [];
     for (var i = 0; i < rowsN; i++) rows.push(top + gap * (0.4 + i));
@@ -1199,12 +1206,15 @@
     g.waveKilled = 0;
     g.waveLeaked = 0;
     g.selected = -1;
+    g.place = null;
+    g.deny = null;
     g.energy = 24;
     g.bossCount = 0;
     g.coreSeen = false;
     g.combo = 0;
     g.comboT = 0;
     g.towers.length = 0;
+    L.towerRev = (L.towerRev || 0) + 1;
     g.event = null;
     g.wind = 0;
     g.riftX = 0;
@@ -1215,12 +1225,17 @@
     if (el.fxFrost) el.fxFrost.style.opacity = '0';
   };
 
-  // Площадки в «карманах» между рядами трассы: так башни простреливают
-  // сразу два участка серпантина. Позиции подбираются по геометрии
-  // конкретного маршрута, чтобы не вставать на дорогу и повороты.
+  // Свободная расстановка: турели можно ставить в любом месте поля, но
+  // не на конвейер и не поверх других турелей. Радиус турели — её «гнездо»
+  // и граница, за которую нельзя заходить соседям.
   L.towerPadRadius = function () {
     return clamp(Math.min(L.W, L.H) * 0.025, 12, 23);
   };
+
+  var TRACK_GAP = 2;   // зазор от кромки трассы до границы турели
+  var TOWER_GAP = 4;   // зазор между границами двух турелей
+  L.TRACK_GAP = TRACK_GAP;
+  L.TOWER_GAP = TOWER_GAP;
 
   function distToPath(x, y) {
     var segs = L.path.segs;
@@ -1239,97 +1254,189 @@
     return Math.sqrt(best);
   }
 
+  L.distToPath = distToPath;
+
+  // Проверка точки: можно ли поставить турель в (x, y).
+  // ignoreTower — сама турель при пересчёте после ресайза.
+  L.placeInfo = function (x, y, ignoreTower) {
+    var g = L.game;
+    if (!isFinite(x) || !isFinite(y)) return { ok: false, code: 'edge', label: 'КРАЙ ПОЛЯ' };
+    var r = L.towerPadRadius();
+    var W = L.W, H = L.H;
+    var top = L.fieldTop != null ? L.fieldTop : 80;
+    var bottom = (L.damageY || H) - 4;
+    if (x < r + 6 || x > W - r - 6 || y < top + r || y > bottom - r) {
+      return { ok: false, code: 'edge', label: 'КРАЙ ПОЛЯ' };
+    }
+    var roadHalf = clamp(Math.min(W, H) * 0.058, 30, 58) * 0.5;
+    if (distToPath(x, y) < roadHalf + TRACK_GAP + r) {
+      return { ok: false, code: 'track', label: 'КОНВЕЙЕР' };
+    }
+    var tw = (g && g.towers) || [];
+    var need = r * 2 + TOWER_GAP;
+    for (var i = 0; i < tw.length; i++) {
+      if (tw[i] === ignoreTower) continue;
+      var dx = x - tw[i].x, dy = y - tw[i].y;
+      if (dx * dx + dy * dy < need * need) {
+        return { ok: false, code: 'tower', label: 'МЕСТО ЗАНЯТО' };
+      }
+    }
+    return { ok: true, code: 'ok', label: '' };
+  };
+
+  // «Магнит» для удобства: если тап/курсор совсем рядом со свободным местом
+  // (у кромки трассы или у границы соседней турели), но чуть заходит в
+  // запретную зону, подбираем ближайшую допустимую точку. Внутри самой
+  // трассы и по центру чужих турелей магнит не работает — там честный отказ.
+  L.snapPlace = function (x, y) {
+    var info = L.placeInfo(x, y);
+    if (info.ok) return { x: x, y: y, info: info };
+    var r = L.towerPadRadius();
+    var snapR = r + 9;
+    if (info.code === 'track') {
+      var roadHalf = clamp(Math.min(L.W, L.H) * 0.058, 30, 58) * 0.5;
+      if (distToPath(x, y) < roadHalf + 1) return { x: x, y: y, info: info };
+    } else if (info.code === 'edge') {
+      var top = L.fieldTop != null ? L.fieldTop : 80;
+      var bottom = (L.damageY || L.H) - 4;
+      if (x < r * 0.6 || x > L.W - r * 0.6 || y < top + r * 0.6 || y > bottom - r * 0.6) {
+        return { x: x, y: y, info: info };
+      }
+    }
+    for (var ring = 1; ring <= 6; ring++) {
+      var rad = snapR * ring / 6;
+      var n = 16 + ring * 6;
+      for (var k = 0; k < n; k++) {
+        var a = (k / n) * Math.PI * 2;
+        var cx = x + Math.cos(a) * rad;
+        var cy = y + Math.sin(a) * rad;
+        if (L.placeInfo(cx, cy).ok) {
+          return { x: cx, y: cy, info: { ok: true, code: 'ok', label: '' } };
+        }
+      }
+    }
+    return { x: x, y: y, info: info };
+  };
+
+  // Активен ли сейчас режим подбора места (для подсветки границ).
+  L.placementActive = function () {
+    var g = L.game;
+    if (!g || g.state !== 'playing') return false;
+    if (g.place) return true;
+    if (g.deny && g.deny.t > 0) return true;
+    if (L.pointer && L.pointer.active) {
+      var top = L.fieldTop != null ? L.fieldTop : 80;
+      return L.pointer.x >= 0 && L.pointer.x <= L.W &&
+        L.pointer.y >= top - 20 && L.pointer.y <= (L.damageY || L.H) + 4;
+    }
+    return false;
+  };
+
+  // Позиции турелей в виде «площадок» по индексу slot — чтобы боевая
+  // логика и отрисовка продолжали работать с прежними pad.x / pad.y.
   var padCache = null;
 
   L.towerPads = function () {
-    var rows = L.path.rows || [];
-    if (rows.length < 2) return [];
+    var g = L.game;
+    var tw = (g && g.towers) || [];
     var rev = L.path.rev || 0;
-    if (padCache && padCache.w === L.W && padCache.h === L.H && padCache.rev === rev) {
+    var ver = L.towerRev || 0;
+    if (padCache && padCache.w === L.W && padCache.h === L.H && padCache.rev === rev && padCache.ver === ver) {
       return padCache.pads;
     }
-
     var padR = L.towerPadRadius();
-    var gaps = rows.length - 1;
-    var perGap = Math.max(1, Math.round(12 / gaps));
-    var roadHalf = clamp(Math.min(L.W, L.H) * 0.058, 30, 58) * 0.5;
-    var minX = padR + 8;
-    var maxX = Math.max(minX + 1, L.W - padR - 8);
     var pads = [];
-
-    for (var gi = 0; gi < gaps; gi++) {
-      var y = (rows[gi] + rows[gi + 1]) * 0.5;
-      var gapH = rows[gi + 1] - rows[gi];
-      var minDist = Math.min(padR + roadHalf + 4, Math.max(padR + 2, gapH * 0.5 - 1));
-
-      var targets = [];
-      for (var k = 0; k < perGap; k++) {
-        var frac = perGap === 4 ? [0.16, 0.38, 0.62, 0.84][k]
-          : perGap === 3 ? [0.2, 0.5, 0.8][k]
-            : (k + 0.5) / perGap;
-        targets.push(clamp(L.W * frac, minX, maxX));
-      }
-
-      var cands = [];
-      for (var ci = 0; ci <= 40; ci++) {
-        var cx = minX + (maxX - minX) * (ci / 40);
-        cands.push({ x: cx, y: y, d: distToPath(cx, y) });
-      }
-
-      function pickGap(minD) {
-        var out = [];
-        for (var ti = 0; ti < targets.length; ti++) {
-          var best = null, bestScore = Infinity;
-          for (var q = 0; q < cands.length; q++) {
-            var c = cands[q];
-            if (c.d < minD) continue;
-            var ok = true;
-            for (var u = 0; u < out.length; u++) {
-              if (Math.abs(out[u].x - c.x) < padR * 2.2) { ok = false; break; }
-            }
-            if (!ok) continue;
-            var sc = Math.abs(c.x - targets[ti]);
-            if (sc < bestScore) { bestScore = sc; best = c; }
-          }
-          if (best) out.push(best);
-        }
-        return out;
-      }
-
-      var picked = [];
-      var md = minDist;
-      for (var relax = 0; relax < 10; relax++) {
-        picked = pickGap(md);
-        if (picked.length >= targets.length) break;
-        md = Math.max(padR + 1, md * 0.85);
-      }
-      if (picked.length < targets.length) {
-        for (var fi = 0; fi < cands.length && picked.length < targets.length; fi++) {
-          var fc = cands[fi];
-          var free = true;
-          for (var fu = 0; fu < picked.length; fu++) {
-            if (Math.abs(picked[fu].x - fc.x) < padR * 2) { free = false; break; }
-          }
-          if (free) picked.push(fc);
-        }
-      }
-      picked.sort(function (a, b) { return a.x - b.x; });
-      for (var pi = 0; pi < picked.length; pi++) {
-        pads.push({
-          slot: pads.length,
-          x: picked[pi].x,
-          y: y,
-          r: padR,
-          step: L.W * 0.1
-        });
-      }
+    for (var i = 0; i < tw.length; i++) {
+      var t = tw[i];
+      pads[t.slot] = { slot: t.slot, x: t.x, y: t.y, r: padR };
     }
-
-    padCache = { w: L.W, h: L.H, rev: rev, pads: pads };
+    padCache = { w: L.W, h: L.H, rev: rev, ver: ver, pads: pads };
     return pads;
   };
 
+  // После ресайза/поворота экрана возвращаем турели в допустимые места
+  // рядом с их прежним относительным положением.
+  L.relayoutTowers = function () {
+    var g = L.game;
+    var tw = (g && g.towers) || [];
+    if (!tw.length) {
+      L.towerRev = (L.towerRev || 0) + 1;
+      return;
+    }
+    var r = L.towerPadRadius();
+    var top = (L.fieldTop != null ? L.fieldTop : 80) + r;
+    var step = Math.max(4, r * 0.55);
+    for (var i = 0; i < tw.length; i++) {
+      var t = tw[i];
+      var nx = (t.nx != null) ? t.nx : t.x / Math.max(1, L.W);
+      var ny = (t.ny != null) ? t.ny : t.y / Math.max(1, L.H);
+      var baseX = clamp(nx * L.W, r + 6, L.W - r - 6);
+      var baseY = clamp(ny * L.H, top, L.damageY - r - 4);
+      var found = null;
+      if (L.placeInfo(baseX, baseY, t).ok) {
+        found = { x: baseX, y: baseY };
+      } else {
+        for (var ring = 1; ring <= 28 && !found; ring++) {
+          var rad = ring * step;
+          var n = Math.max(8, ring * 8);
+          for (var a = 0; a < n; a++) {
+            var ang = (a / n) * Math.PI * 2;
+            var cx = baseX + Math.cos(ang) * rad;
+            var cy = baseY + Math.sin(ang) * rad;
+            if (L.placeInfo(cx, cy, t).ok) { found = { x: cx, y: cy }; break; }
+          }
+        }
+      }
+      if (found) {
+        t.x = found.x;
+        t.y = found.y;
+        t.nx = t.x / Math.max(1, L.W);
+        t.ny = t.y / Math.max(1, L.H);
+      }
+    }
+    // Страховка: если рядом совсем нет места (например, после поворота
+    // экрана), ищем ближайшую свободную точку по всему полю.
+    for (var j = 0; j < tw.length; j++) {
+      var t2 = tw[j];
+      if (L.placeInfo(t2.x, t2.y, t2).ok) continue;
+      var bx = clamp(t2.nx * L.W, r + 6, L.W - r - 6);
+      var by = clamp(t2.ny * L.H, top, L.damageY - r - 4);
+      var best2 = null, bestD = Infinity;
+      for (var gy = top; gy <= L.damageY - r - 4; gy += step * 1.5) {
+        for (var gx = r + 6; gx <= L.W - r - 6; gx += step * 1.5) {
+          var ddx = gx - bx, ddy = gy - by;
+          var dd = ddx * ddx + ddy * ddy;
+          if (dd >= bestD) continue;
+          if (!L.placeInfo(gx, gy, t2).ok) continue;
+          bestD = dd;
+          best2 = { x: gx, y: gy };
+        }
+      }
+      if (best2) {
+        t2.x = best2.x;
+        t2.y = best2.y;
+        t2.nx = t2.x / Math.max(1, L.W);
+        t2.ny = t2.y / Math.max(1, L.H);
+      }
+    }
+    L.towerRev = (L.towerRev || 0) + 1;
+  };
+
   /* ── canvas sizing ─────────────────────────────────────────────────────── */
+
+  function refreshFieldTop() {
+    // Верхняя граница поля — сразу под HUD, чтобы турели не прятались под ним.
+    var boundTop = L.H * 0.115;
+    try {
+      var hudTop = document.querySelector('.hud__top');
+      if (hudTop) {
+        var cr = L.canvas.getBoundingClientRect();
+        var hr = hudTop.getBoundingClientRect();
+        if (hr.height > 0) boundTop = (hr.bottom - cr.top) + 6;
+      }
+    } catch (err) { /* noop */ }
+    L.fieldTop = clamp(boundTop, 64, L.H * 0.3);
+  }
 
   function resize() {
     var rect = L.canvas.getBoundingClientRect();
@@ -1345,9 +1452,19 @@
     L.damageY = L.H - L.baseH;
     L.shardR = clamp(Math.min(L.W, L.H) * 0.033, 14, 27);
     L.hudScale = clamp(Math.min(L.W, L.H) / 760, 0.8, 1.35);
+    refreshFieldTop();
 
     buildPath();
     buildBg();
+
+    if (L.game) {
+      L.game.deny = null;
+      if (L.game.place) {
+        L.game.place = null;
+        if (L.hideTowerPanel) L.hideTowerPanel();
+      }
+      L.relayoutTowers();
+    }
 
     // Пересчитываем позиции льда на новой трассе.
     for (var i = 0; i < L.shards.length; i++) {
@@ -1360,6 +1477,7 @@
   }
 
   L.resize = resize;
+  L.refreshFieldTop = refreshFieldTop;
   L.updateBg = updateBg;
   L.updateParticles = updateParticles;
   L.updateTexts = updateTexts;

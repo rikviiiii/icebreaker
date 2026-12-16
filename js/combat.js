@@ -208,40 +208,15 @@
     return { dmg: 0, rate: 0, range: 0 };
   }
 
-  // Радиус ауры считаем от реальной сетки площадок: амплифаер обязан
-  // дотягиваться до соседей слева/справа, иначе на широких экранах он
-  // бесполезен. С уровнем аура немного расширяется.
+  // Радиус ауры амплифаера. При свободной расстановке аура широкая и
+  // предсказуемая: ловит турели, поставленные рядом, и растёт с уровнем.
   function ampAuraRadius(tower) {
     var def = TOWER_TYPES[tower.type];
     if (!def || def.role !== 'support' || tower.type !== 'amp') return 0;
     var li = clamp((tower.level || 1) - 1, 0, 2);
-
-    var pads = L.towerPads ? L.towerPads() : [];
-    var mine = pads[tower.slot];
-    var hStep = 0;
-    var vStep = 0;
-
-    if (mine) {
-      for (var i = 0; i < pads.length; i++) {
-        if (i === tower.slot) continue;
-        var dx = Math.abs(pads[i].x - mine.x);
-        var dy = Math.abs(pads[i].y - mine.y);
-        if (dy < 2 && dx > 4) {
-          if (!hStep || dx < hStep) hStep = dx;
-        } else if (dx < 2 && dy > 4) {
-          if (!vStep || dy < vStep) vStep = dy;
-        }
-      }
-    }
-
-    var fallback = padDims() * def.aura;
-    var h = hStep || fallback;
-    var v = vStep || fallback;
-    // 1.7 шага по горизонтали — соседи по ряду и по диагонали,
-    // 2.0 по вертикали — соседний ярус с запасом.
-    var base = Math.max(h * 1.7, v * 2.0, fallback);
+    var base = padDims() * (def.aura || 0.3);
     var meta = metaOf(tower.type);
-    return clamp((base + h * 0.3 * li) * (1 + meta.range), 100, Math.max(L.W, L.H) * 0.8);
+    return clamp((base + base * 0.3 * li) * (1 + meta.range), 100, Math.max(L.W, L.H) * 0.75);
   }
 
   function ampBonusFor(tower) {
@@ -341,31 +316,59 @@
     };
   };
 
-  /* ── выбор площадки и постройка ────────────────────────────────────────── */
+  /* ── выбор турели, свободная постановка и постройка ────────────────────── */
 
+  // Ближайшая турель под точкой (с запасом под палец).
   L.padIndexAt = function (x, y) {
-    var pads = L.towerPads();
-    for (var i = 0; i < pads.length; i++) {
-      var pad = pads[i];
-      var dx = x - pad.x;
-      var dy = y - pad.y;
-      var rr = pad.r + Math.max(12, pad.r * 0.7);
-      if (dx * dx + dy * dy <= rr * rr) return i;
+    var list = L.game.towers || [];
+    var padR = L.towerPadRadius();
+    var rr = padR + Math.max(12, padR * 0.7);
+    var best = null, bestD = rr * rr;
+    for (var i = 0; i < list.length; i++) {
+      var tw = list[i];
+      var dx = x - tw.x, dy = y - tw.y;
+      var d = dx * dx + dy * dy;
+      if (d <= bestD) { bestD = d; best = tw; }
     }
-    return -1;
+    return best ? best.slot : -1;
   };
 
-  L.selectPad = function (slot) {
+  L.towerAtPoint = function (x, y) {
+    var slot = L.padIndexAt(x, y);
+    return slot >= 0 ? L.towerAt(slot) : null;
+  };
+
+  L.selectTower = function (slot) {
+    var tower = L.towerAt(slot);
+    if (!tower) return false;
     var g = L.game;
+    g.place = null;
     g.selected = slot;
     if (L.showTowerPanel) L.showTowerPanel(slot);
     return true;
   };
 
+  L.selectPad = L.selectTower;
+
+  L.selectTowerByIndex = function (index) {
+    var list = L.game.towers || [];
+    if (index < 0 || index >= list.length) return false;
+    return L.selectTower(list[index].slot);
+  };
+
   L.closeTowerPanel = function () {
     L.game.selected = -1;
+    L.game.place = null;
     if (L.hideTowerPanel) L.hideTowerPanel();
   };
+
+  function denyPlace(x, y, reason) {
+    var g = L.game;
+    g.deny = { x: x, y: y, reason: reason || '', t: 1 };
+    if (L.addRipple) L.addRipple(x, y, '#ff4d8d', L.towerPadRadius() * 2.6);
+    if (L.sfx && L.sfx.click) L.sfx.click();
+  }
+  L.denyPlace = denyPlace;
 
   // Зелёный пакет данных можно забрать тапом: он даёт энергию и монеты.
   L.pickDataAt = function (x, y) {
@@ -386,29 +389,49 @@
 
   L.tapCanvas = function (x, y) {
     if (L.game.state !== 'playing') return false;
+    var g = L.game;
     var data = L.pickDataAt(x, y);
     if (data) {
       L.collectData(data);
       return true;
     }
-    var slot = L.padIndexAt(x, y);
-    if (slot >= 0) {
-      L.selectPad(slot);
+    var hit = L.towerAtPoint(x, y);
+    if (hit) {
+      L.selectTower(hit.slot);
       return true;
     }
-    L.closeTowerPanel();
+    var info = L.snapPlace(x, y);
+    if (info.info.ok) {
+      g.deny = null;
+      g.selected = -1;
+      g.place = { x: info.x, y: info.y };
+      if (L.showBuildPanel) L.showBuildPanel(info.x, info.y);
+      if (L.sfx && L.sfx.click) L.sfx.click();
+      return true;
+    }
+    if (g.place || g.selected >= 0) {
+      g.place = null;
+      g.selected = -1;
+      if (L.hideTowerPanel) L.hideTowerPanel();
+    }
+    denyPlace(x, y, info.info.label);
     return false;
   };
 
-  L.buildTower = function (slot, type) {
+  // Низкоуровневая постройка в конкретной точке (панель, отладка, тесты).
+  L.buildTowerAt = function (x, y, type) {
     var g = L.game;
-    if (g.state !== 'playing' || slot < 0 || slot >= L.towerPads().length) return false;
+    if (g.state !== 'playing') return false;
     if (!TOWER_TYPES[type]) return false;
+    var info = L.placeInfo(x, y);
+    if (!info.ok) {
+      denyPlace(x, y, info.label);
+      return false;
+    }
     if (L.isTowerUnlocked && !L.isTowerUnlocked(type)) {
       if (L.showBanner) L.showBanner('ТУРЕЛЬ ЗАКРЫТА', 'ОТКРОЙ ЕЁ В ГАЧЕ · ◈', false, 1600);
       return false;
     }
-    if (L.towerAt(slot)) return false;
 
     var def = TOWER_TYPES[type];
     if ((g.energy || 0) < def.cost) {
@@ -416,12 +439,20 @@
       return false;
     }
 
-    var pads = L.towerPads();
-    var pad = pads[slot];
+    // Свободный слот — минимальный незанятый номер.
+    var used = {};
+    for (var i = 0; i < g.towers.length; i++) used[g.towers[i].slot] = true;
+    var slot = 0;
+    while (used[slot]) slot++;
+
     g.energy -= def.cost;
     g.towers.push({
       slot: slot,
       type: type,
+      x: x,
+      y: y,
+      nx: x / Math.max(1, L.W),
+      ny: y / Math.max(1, L.H),
       level: 1,
       cd: 0,
       aim: -Math.PI / 2,
@@ -429,16 +460,27 @@
       invested: def.cost,
       flash: 0
     });
+    L.towerRev = (L.towerRev || 0) + 1;
     g.stats.built++;
 
-    L.addBurst(pad.x, pad.y, def.color, 18, 170, 2.4);
-    L.addRipple(pad.x, pad.y, def.color, pad.r * 2.8);
-    L.addText(pad.x, pad.y - pad.r - 14, def.name, def.color, 9);
+    var padR = L.towerPadRadius();
+    L.addBurst(x, y, def.color, 18, 170, 2.4);
+    L.addRipple(x, y, def.color, padR * 2.8);
+    L.addText(x, y - padR - 14, def.name, def.color, 9);
     if (L.sfx) L.sfx.patch();
+    g.place = null;
+    g.deny = null;
     g.selected = slot;
     if (L.showTowerPanel) L.showTowerPanel(slot);
     if (L.updateHud) L.updateHud(true);
     return true;
+  };
+
+  // Постройка в выбранной точке (g.place) из панели.
+  L.buildTower = function (type) {
+    var g = L.game;
+    if (!g.place) return false;
+    return L.buildTowerAt(g.place.x, g.place.y, type);
   };
 
   L.upgradeTower = function (slot) {
@@ -448,10 +490,9 @@
     if (!tower || tower.level >= 3) return false;
 
     var cost = L.towerUpgradeCost(tower);
+    var padR = L.towerPadRadius();
     if ((g.energy || 0) < cost) {
-      var pads = L.towerPads();
-      var pad = pads[slot];
-      L.addText(pad.x, pad.y - pad.r - 10, 'НУЖНО ' + cost + ' ⚡', '#ffcf5c', 9);
+      L.addText(tower.x, tower.y - padR - 10, 'НУЖНО ' + cost + ' ⚡', '#ffcf5c', 9);
       return false;
     }
 
@@ -461,12 +502,10 @@
     tower.cd = 0.25;
     g.stats.upgrades++;
 
-    var pads2 = L.towerPads();
-    var pad2 = pads2[slot];
     var def = TOWER_TYPES[tower.type];
-    L.addBurst(pad2.x, pad2.y, '#ffcf5c', 18, 170, 2.4);
-    L.addRipple(pad2.x, pad2.y, '#ffcf5c', pad2.r * 2.6);
-    L.addText(pad2.x, pad2.y - pad2.r - 14, 'УРОВЕНЬ ' + tower.level, '#ffcf5c', 10);
+    L.addBurst(tower.x, tower.y, '#ffcf5c', 18, 170, 2.4);
+    L.addRipple(tower.x, tower.y, '#ffcf5c', padR * 2.6);
+    L.addText(tower.x, tower.y - padR - 14, 'УРОВЕНЬ ' + tower.level, '#ffcf5c', 10);
     if (L.sfx) L.sfx.patch();
     if (L.showTowerPanel) L.showTowerPanel(slot);
     if (L.updateHud) L.updateHud(true);
@@ -480,17 +519,19 @@
     if (!tower) return false;
 
     var refund = L.towerSellValue(tower);
-    var pads = L.towerPads();
-    var pad = pads[slot];
+    var padR = L.towerPadRadius();
+    var tx = tower.x, ty = tower.y;
 
     g.energy = Math.min(99, (g.energy || 0) + refund);
     for (var i = g.towers.length - 1; i >= 0; i--) {
       if (g.towers[i] === tower) g.towers.splice(i, 1);
     }
+    L.towerRev = (L.towerRev || 0) + 1;
     g.selected = -1;
+    g.place = null;
 
-    L.addBurst(pad.x, pad.y, '#ffcf5c', 16, 160, 2.2);
-    L.addText(pad.x, pad.y - pad.r - 12, '+' + refund + ' ⚡', '#ffcf5c', 10);
+    L.addBurst(tx, ty, '#ffcf5c', 16, 160, 2.2);
+    L.addText(tx, ty - padR - 12, '+' + refund + ' ⚡', '#ffcf5c', 10);
     if (L.sfx) L.sfx.click();
     if (L.hideTowerPanel) L.hideTowerPanel();
     if (L.updateHud) L.updateHud(true);
@@ -1708,6 +1749,11 @@
 
     if (g.shake > 0.05) g.shake *= Math.exp(-6 * dt);
     else g.shake = 0;
+
+    if (g.deny && g.deny.t > 0) {
+      g.deny.t = Math.max(0, g.deny.t - dt * 1.7);
+      if (g.deny.t <= 0) g.deny = null;
+    }
 
     if (g.flashA > 0) {
       g.flashA = Math.max(0, g.flashA - dt * 2.5);

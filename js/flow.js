@@ -391,42 +391,42 @@
     return '<span class="tp__pips">' + out + '</span>';
   }
 
-  function towerPanelHtml(slot) {
-    var tower = L.towerAt ? L.towerAt(slot) : null;
-    var pads = L.towerPads();
-    var pad = pads[slot];
-    if (!pad) return '';
-
+  function buildPanelHtml() {
+    var unlocked = L.unlockedTowerTypes ? L.unlockedTowerTypes() : L.towerOrder.slice();
     var gachaBtn = '<button class="tp__gacha" type="button" data-action="gacha">◈ ГАЧА ТУРЕЛЕЙ</button>';
+    var html = '<div class="tp__head">' +
+      '<span class="tp__title">НОВАЯ ТУРЕЛЬ</span>' +
+      '<span class="tp__hint">ВЫБЕРИ БАШНЮ</span>' +
+      '<span class="tp__stats">ОТКРЫТО ' + unlocked.length + '/' + (L.towerOrder ? L.towerOrder.length : 16) + '</span>' +
+      '<button class="tp__close" type="button" data-action="close" aria-label="Закрыть">×</button>' +
+      '</div><div class="tp__builds">';
 
-    if (!tower) {
-      var unlocked = L.unlockedTowerTypes ? L.unlockedTowerTypes() : L.towerOrder.slice();
-      var html = '<div class="tp__head">' +
-        '<span class="tp__title">ПЛОЩАДКА ' + (slot + 1) + '</span>' +
-        '<span class="tp__hint">ВЫБЕРИ БАШНЮ</span>' +
-        '<span class="tp__stats">ОТКРЫТО ' + unlocked.length + '/' + (L.towerOrder ? L.towerOrder.length : 16) + '</span>' +
-        '<button class="tp__close" type="button" data-action="close" aria-label="Закрыть">×</button>' +
-        '</div><div class="tp__builds">';
-
-      var order = L.towerOrder || [];
-      for (var i = 0; i < order.length; i++) {
-        var type = order[i];
-        if (unlocked.indexOf(type) < 0) continue;
-        var def = L.towerTypes[type];
-        var afford = (g.energy || 0) >= def.cost;
-        var stars = L.gachaStars ? L.gachaStars(type) : 0;
-        html += '<button class="build' + (afford ? '' : ' is-off') + '" type="button" ' +
-          'data-action="build" data-type="' + type + '"' +
-          (afford ? '' : ' disabled') +
-          ' style="--tower:' + def.color + '">' +
-          '<span class="build__icon">' + def.icon + '</span>' +
-          '<span class="build__name">' + def.name + (stars ? ' <b>★' + stars + '</b>' : '') + '</span>' +
-          '<span class="build__cost">' + def.cost + ' ⚡</span>' +
-          '<span class="build__desc">' + def.desc + '</span>' +
-          '</button>';
-      }
-      return html + '</div><div class="tp__foot">' + gachaBtn + '</div>';
+    var order = L.towerOrder || [];
+    for (var i = 0; i < order.length; i++) {
+      var type = order[i];
+      if (unlocked.indexOf(type) < 0) continue;
+      var def = L.towerTypes[type];
+      var afford = (g.energy || 0) >= def.cost;
+      var stars = L.gachaStars ? L.gachaStars(type) : 0;
+      html += '<button class="build' + (afford ? '' : ' is-off') + '" type="button" ' +
+        'data-action="build" data-type="' + type + '"' +
+        (afford ? '' : ' disabled') +
+        ' style="--tower:' + def.color + '">' +
+        '<span class="build__icon">' + def.icon + '</span>' +
+        '<span class="build__name">' + def.name + (stars ? ' <b>★' + stars + '</b>' : '') + '</span>' +
+        '<span class="build__cost">' + def.cost + ' ⚡</span>' +
+        '<span class="build__desc">' + def.desc + '</span>' +
+        '</button>';
     }
+    return html + '</div><div class="tp__foot">' + gachaBtn + '</div>';
+  }
+
+  function towerPanelHtml() {
+    if (g.selected == null || g.selected < 0) {
+      return g.place ? buildPanelHtml() : '';
+    }
+    var tower = L.towerAt ? L.towerAt(g.selected) : null;
+    if (!tower) return g.place ? buildPanelHtml() : '';
 
     var def2 = L.towerTypes[tower.type];
     var upCost = L.towerUpgradeCost(tower);
@@ -468,18 +468,21 @@
 
   function renderTowerPanel() {
     if (!el.towerPanel) return;
-    if (g.selected == null || g.selected < 0) {
+    if ((g.selected == null || g.selected < 0) && !g.place) {
       panelSig = '';
       return;
     }
-    el.towerPanel.innerHTML = towerPanelHtml(g.selected);
+    el.towerPanel.innerHTML = towerPanelHtml();
     panelSig = panelSignature();
   }
 
   function panelSignature() {
     var t = g.selected >= 0 && L.towerAt ? L.towerAt(g.selected) : null;
+    var unlocked = L.unlockedTowerTypes ? L.unlockedTowerTypes().length : 0;
     return [
       g.selected,
+      g.place ? 'p' : '-',
+      unlocked,
       g.energy,
       g.coins,
       g.state,
@@ -492,18 +495,31 @@
 
   function syncTowerPanel() {
     if (!el.towerPanel) return;
-    if (g.selected == null || g.selected < 0) return;
+    if ((g.selected == null || g.selected < 0) && !g.place) return;
     var sig = panelSignature();
     if (sig !== panelSig) renderTowerPanel();
   }
 
-  function showTowerPanel(slot) {
+  function openTowerPanel() {
     if (!el.towerPanel) return;
-    g.selected = slot;
     el.towerPanel.classList.add('is-on');
     el.towerPanel.setAttribute('aria-hidden', 'false');
     document.body.dataset.panel = 'true';
     renderTowerPanel();
+  }
+
+  function showTowerPanel(slot) {
+    if (!el.towerPanel) return;
+    g.place = null;
+    g.selected = slot;
+    openTowerPanel();
+  }
+
+  function showBuildPanel(x, y) {
+    if (!el.towerPanel) return;
+    g.selected = -1;
+    g.place = { x: x, y: y };
+    openTowerPanel();
   }
 
   function hideTowerPanel() {
@@ -512,10 +528,12 @@
     el.towerPanel.setAttribute('aria-hidden', 'true');
     document.body.dataset.panel = 'false';
     g.selected = -1;
+    g.place = null;
     panelSig = '';
   }
 
   L.showTowerPanel = showTowerPanel;
+  L.showBuildPanel = showBuildPanel;
   L.hideTowerPanel = hideTowerPanel;
 
   function onPanelClick(e) {
@@ -532,13 +550,13 @@
     if (action === 'close') {
       hideTowerPanel();
     } else if (action === 'build') {
-      L.buildTower(slot, node.getAttribute('data-type'));
+      L.buildTower(node.getAttribute('data-type'));
     } else if (action === 'upgrade') {
-      L.upgradeTower(slot);
+      if (slot >= 0) L.upgradeTower(slot);
     } else if (action === 'sell') {
-      L.sellTower(slot);
+      if (slot >= 0) L.sellTower(slot);
     } else if (action === 'target') {
-      L.cycleTarget(slot);
+      if (slot >= 0) L.cycleTarget(slot);
     } else if (action === 'gacha') {
       L.openGacha();
     }
@@ -672,7 +690,7 @@
     if (!g.towers.length) {
       var empty = document.createElement('span');
       empty.className = 'module module--empty';
-      empty.textContent = 'Построй башню на площадке у трассы';
+      empty.textContent = 'Построй башню на свободном месте у трассы';
       box.appendChild(empty);
     } else {
       var order = L.towerOrder || [];
