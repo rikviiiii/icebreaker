@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>ЛЕДОКОЛ — зимний деплой</title>
-  <meta name="description" content="ЛЕДОКОЛ — авторская аркада: отражай ледяные осколки, собирай цепные комбо и спаси релизный сервер от заморозки.">
+  <meta name="description" content="ЛЕДОКОЛ — зимний tower defense: строй башни вдоль трассы, собирай 16 видов турелей через гачу и не дай цифровому льду заморозить релизный сервер.">
   <meta name="theme-color" content="#040914">
-  <meta property="og:title" content="ЛЕДОКОЛ — зимний деплой">
-  <meta property="og:description" content="Отражай цифровой лёд, собирай комбо и спаси релиз. Аркада на GitHub Pages.">
+  <meta property="og:title" content="ЛЕДОКОЛ — зимний tower defense">
+  <meta property="og:description" content="Строй оборону, улучшай башни и спаси релиз. Tower defense на GitHub Pages.">
   <meta property="og:type" content="website">
   <meta property="og:image" content="docs/screenshot-menu.png">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23060d1c'/%3E%3Cg stroke='%237de8ff' stroke-width='3' stroke-linecap='round'%3E%3Cpath d='M32 10v44M14 21l36 22M14 43l36-22M32 16l-7 8M32 16l7 8M32 48l-7-8M32 48l7-8'/%3E%3C/g%3E%3C/svg%3E">
@@ -18,23 +18,40 @@
 </head>
 <body data-muted="false" data-state="menu">
   <main class="app" id="app">
-    <canvas id="game" aria-label="Игровое поле: отражай ледяные осколки кликом, чтобы защитить сервер"></canvas>
+    <canvas id="game" aria-label="Игровое поле: строй башни на площадках, чтобы защитить сервер от цифрового льда"></canvas>
 
     <!-- ── HUD ───────────────────────────────────────────────────── -->
     <div class="hud" id="hud" aria-hidden="true">
       <header class="hud__top">
         <div class="brand">
           <span class="brand__logo">ЛЕДОКОЛ</span>
-          <span class="brand__sub">ЗИМНИЙ ДЕПЛОЙ · v1.0.0</span>
+          <span class="brand__sub"><span class="brand__tag">ЗИМНИЙ ДЕПЛОЙ · </span><b id="waveLabel">v1.0.1</b></span>
         </div>
 
         <div class="hud__score">
-          <span class="score__label">ОЧКИ</span>
+          <span class="score__label">ОЧКИ <span class="score__level" id="levelLabel">СЕКТОР 1/12</span> <span class="score__energy" aria-label="Энергия для башен на уровне">⚡<b id="energyValue">24</b></span> <span class="score__coins" aria-label="Монеты гачи">◈<b id="coinsValue">32</b></span> <span class="score__sparks" aria-label="Искры для арсенала">✦<b id="sparksValue">0</b></span></span>
           <span class="score__value" id="score">0</span>
+          <div class="xp" id="xpBar" role="progressbar" aria-label="Монеты до следующей крутки гачи" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <div class="xp__fill" id="xpFill"></div>
+          </div>
+          <div class="release">
+            <span class="release__label">РЕЛИЗ</span>
+            <div class="release__meter" role="progressbar" aria-label="Целостность релиза" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" id="integrityBar">
+              <div class="release__fill" id="integrityFill"></div>
+            </div>
+            <span class="release__value" id="integrityText">100%</span>
+            <span class="shield" id="shieldBadge" hidden>ЩИТ <b id="shieldCount">×0</b></span>
+          </div>
           <span class="combo" id="combo">×2</span>
         </div>
 
         <div class="hud__actions">
+          <button class="icon-btn icon-btn--arsenal" id="btnArsenal" type="button" aria-label="Открыть арсенал и постоянные улучшения">
+            <span aria-hidden="true">✦</span>
+          </button>
+          <button class="icon-btn icon-btn--gacha" id="btnGacha" type="button" aria-label="Открыть гачу турелей">
+            <span aria-hidden="true">◈</span>
+          </button>
           <button class="icon-btn" id="btnSound" type="button" aria-label="Выключить звук" aria-pressed="false">
             <svg class="icon icon--on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M17 8.5a5 5 0 0 1 0 7"/><path d="M19.5 6a8.5 8.5 0 0 1 0 12"/>
@@ -51,27 +68,35 @@
         </div>
       </header>
 
-      <div class="hud__meter">
-        <span class="meter__label">РЕЛИЗ</span>
-        <div class="meter" role="progressbar" aria-label="Целостность релиза" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" id="integrityBar">
-          <div class="meter__fill" id="integrityFill"></div>
-        </div>
-        <span class="meter__value" id="integrityText">100%</span>
-        <span class="wave" id="waveLabel">v1.0.1</span>
-      </div>
-
       <div class="hud__bottom">
+        <!-- Полоска HP босса: закреплена в HUD, а не ездит за боссом по трассе -->
+        <div class="bossbar" id="bossBar" role="progressbar" aria-label="Здоровье босса" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" aria-hidden="true">
+          <div class="bossbar__head">
+            <span class="bossbar__name" id="bossName">БОСС</span>
+            <span class="bossbar__state" id="bossState"></span>
+            <span class="bossbar__hp" id="bossHp">0 / 0</span>
+          </div>
+          <div class="bossbar__track">
+            <div class="bossbar__fill" id="bossFill"></div>
+          </div>
+        </div>
+
         <div class="hud__stat">РЕКОРД <b id="best">0</b></div>
 
-        <button class="heat" id="heatBtn" type="button" disabled aria-label="Тепловой удар: пока недоступен">
-          <span class="heat__fill" id="heatFill"></span>
-          <span class="heat__label">ТЕПЛОВОЙ УДАР <kbd>SPACE</kbd></span>
-          <span class="heat__pct" id="heatPct">0%</span>
+        <div class="wave-preview" id="wavePreview" aria-hidden="true"></div>
+
+        <button class="heat action" id="actionBtn" type="button" disabled aria-label="Начать волну">
+          <span class="heat__fill" id="actionFill"></span>
+          <span class="heat__label" id="actionLabel">В БОЙ <kbd>SPACE</kbd></span>
+          <span class="heat__pct" id="actionPct">18с</span>
         </button>
 
-        <div class="hud__tip">КЛИК ПО ОСКОЛКУ → ОТРАЖЕНИЕ</div>
+        <div class="hud__tip">ТАП ПО ПЛОЩАДКЕ → БАШНЯ · <kbd>1</kbd>–<kbd>9</kbd> ПЛОЩАДКИ · <kbd>G</kbd> ГАЧА</div>
       </div>
     </div>
+
+    <!-- ── Панель площадки ───────────────────────────────────────── -->
+    <div class="tower-panel" id="towerPanel" aria-hidden="true"></div>
 
     <!-- ── Баннер волны ──────────────────────────────────────────── -->
     <div class="banner" id="banner" aria-hidden="true">
@@ -81,8 +106,8 @@
 
     <!-- ── Подсказка новичку ─────────────────────────────────────── -->
     <div class="toast" id="toast" aria-hidden="true">
-      <span class="toast__icon">↥</span>
-      Кликни по ледяному осколку — он отразится вверх. Сталкивай отражённые осколки с другими!
+      <span class="toast__icon">▲</span>
+      <span class="toast__text">Лёд идёт по трассе к firewall. Тапни площадку рядом и построй башню. <b>⚡</b> — энергия сектора: только постройка и прокачка здесь и сейчас. <b>◈</b> — монеты на гачу, <b>✦</b> — искры на постоянный арсенал. Башни стреляют сами.</span>
     </div>
 
     <!-- ── Стартовый экран ───────────────────────────────────────── -->
@@ -90,39 +115,92 @@
       <div class="panel panel--menu">
         <div class="panel__eyebrow"><i class="dot"></i> ПРОТОКОЛ «ЛЕДОКОЛ» // ЗИМНЯЯ СЕССИЯ</div>
         <h1 class="title" id="gameTitle" data-text="ЛЕДОКОЛ">ЛЕДОКОЛ</h1>
-        <p class="title-sub">ICEBREAKER · спаси релиз от ледяной атаки</p>
-        <p class="lead">До деплоя — минуты, а на сервер падает цифровой лёд. <b>Отражай осколки кликом</b>, сталкивай их между собой и собирай цепные комбо. Один промах — и релиз замёрзнет.</p>
+        <p class="title-sub">ICEBREAKER · спаси релиз</p>
+        <p class="lead">Кампания из <b>12 секторов</b> с конечным числом волн. За сектор дают <b>монеты ◈</b> на гачу и <b>искры ✦</b> на постоянные улучшения в арсенале. Внутри сектора <b>энергия ⚡</b> работает только на постройку и прокачку башен до 3 уровня — после выхода она сгорает.</p>
 
         <div class="rules">
           <article class="rule">
             <span class="rule__num">01</span>
-            <h2>Отрази</h2>
-            <p>Кликни по осколку — он полетит обратно вверх.</p>
+            <h2>Пройди сектор</h2>
+            <p>5–12 волн с конечной сложностью. Каждая четвёртая волна — босс. Целостность firewall даёт 1–3 звезды.</p>
           </article>
           <article class="rule">
             <span class="rule__num">02</span>
-            <h2>Собери комбо</h2>
-            <p>Отражённый осколок бьёт другие. Цепочка = очки ×N.</p>
+            <h2>Крути гачу</h2>
+            <p>Монеты ◈ падают за волны, боссов и чистые сектора. Выбивай новые турели и звёзды за дубликаты.</p>
           </article>
           <article class="rule">
             <span class="rule__num">03</span>
-            <h2>Не пусти</h2>
-            <p>Каждый удар по серверу снимает целостность релиза.</p>
+            <h2>Прокачай арсенал</h2>
+            <p>Искры ✦ тратятся навсегда: урон, темп и радиус любой открытой турели. Улучшения работают во всех секторах.</p>
           </article>
         </div>
 
         <div class="panel__actions">
           <button class="btn btn--primary" id="btnStart" type="button">
-            <span class="btn__play" aria-hidden="true">▶</span> ЗАПУСТИТЬ ДЕПЛОЙ
+            <span class="btn__play" aria-hidden="true">▶</span> <span id="btnStartLabel">В БОЙ · СЕКТОР 1</span>
           </button>
-          <span class="panel__hint">или нажми <kbd>ENTER</kbd></span>
+          <button class="btn btn--ghost" id="btnCampaign" type="button">УРОВНИ</button>
+          <button class="btn btn--ghost" id="btnArsenalMenu" type="button">АРСЕНАЛ</button>
+          <button class="btn btn--ghost" id="btnGachaMenu" type="button">ГАЧА</button>
+          <span class="panel__hint"><kbd>ENTER</kbd> — в бой</span>
         </div>
 
         <div class="panel__meta">
           <span>РЕКОРД <b id="menuBest">0</b></span>
-          <span class="keys"><kbd>SPACE</kbd> удар · <kbd>P</kbd> пауза · <kbd>M</kbd> звук</span>
+          <span>ИСКРЫ <b id="menuSparks">0</b></span>
+          <span>ЗВЁЗДЫ <b id="menuStars">0/36</b></span>
+          <span class="keys"><kbd>SPACE</kbd> волна/удар · <kbd>G</kbd> гача · <kbd>1</kbd>–<kbd>9</kbd> площадки · <kbd>P</kbd> пауза</span>
           <button class="link-btn" id="btnSoundMenu" type="button">звук: вкл</button>
         </div>
+      </div>
+    </section>
+
+    <!-- ── Кампания ──────────────────────────────────────────────── -->
+    <section class="screen screen--levels" id="screenLevels" aria-labelledby="levelsTitle" aria-hidden="true">
+      <div class="panel panel--levels">
+        <div class="panel__eyebrow"><i class="dot"></i> КАМПАНИЯ // 12 СЕКТОРОВ</div>
+        <div class="levels__head">
+          <div>
+            <h2 class="title title--sm" id="levelsTitle" data-text="КАМПАНИЯ">КАМПАНИЯ</h2>
+            <p class="lead">Каждый сектор — конечный набор волн. Проходи новые, возвращайся за звёздами и копи валюту на гачу и арсенал.</p>
+          </div>
+          <div class="levels__wallet">
+            <span>✦ <b id="levelsSparks">0</b> ИСКР</span>
+            <span>★ <b id="levelsStars">0</b> / <b id="levelsStarsMax">36</b></span>
+            <span>◈ <b id="levelsCoins">0</b></span>
+          </div>
+        </div>
+        <div class="levelgrid" id="levelGrid" aria-label="Секторы кампании"></div>
+        <div class="panel__actions">
+          <button class="btn btn--ghost" id="btnLevelsBack" type="button">НАЗАД</button>
+          <button class="btn btn--ghost" id="btnLevelsArsenal" type="button">АРСЕНАЛ</button>
+          <button class="btn btn--ghost" id="btnLevelsGacha" type="button">ГАЧА</button>
+        </div>
+        <div class="panel__meta"><span><kbd>ESC</kbd> — назад · выбери сектор и жми <kbd>ENTER</kbd></span></div>
+      </div>
+    </section>
+
+    <!-- ── Арсенал ───────────────────────────────────────────────── -->
+    <section class="screen screen--arsenal" id="screenArsenal" aria-labelledby="arsenalTitle" aria-hidden="true">
+      <div class="panel panel--arsenal">
+        <div class="panel__eyebrow"><i class="dot"></i> АРСЕНАЛ // ПОСТОЯННЫЕ УЛУЧШЕНИЯ</div>
+        <div class="arsenal__head">
+          <div>
+            <h2 class="title title--sm" id="arsenalTitle" data-text="АРСЕНАЛ">АРСЕНАЛ</h2>
+            <p class="lead">Искры ✦ остаются между секторами. Вкладывай их в урон, темп и радиус открытых турелей — бонусы действуют всегда.</p>
+          </div>
+          <div class="arsenal__wallet">✦ <b id="arsenalSparks">0</b> <span>ИСКР</span></div>
+        </div>
+        <div class="arsenal__body">
+          <div class="arsenal__grid" id="arsenalGrid" aria-label="Коллекция турелей"></div>
+          <div class="arsenal__detail" id="arsenalDetail" aria-live="polite"></div>
+        </div>
+        <div class="panel__actions">
+          <button class="btn btn--ghost" id="btnArsenalBack" type="button">НАЗАД</button>
+          <button class="btn btn--ghost" id="btnArsenalGacha" type="button">ГАЧА</button>
+        </div>
+        <div class="panel__meta"><span><kbd>ESC</kbd> — назад · улучшения не сбрасываются</span></div>
       </div>
     </section>
 
@@ -131,9 +209,12 @@
       <div class="panel panel--small">
         <div class="panel__eyebrow"><i class="dot"></i> ПРОЦЕСС ПРИОСТАНОВЛЕН</div>
         <h2 class="title title--sm" id="pauseTitle" data-text="ПАУЗА">ПАУЗА</h2>
-        <p class="lead">Сервер остывает, осколки зависли в воздухе. Время на твоей стороне.</p>
+        <p class="lead">Сервер остывает, лёд завис в воздухе. Время на твоей стороне.</p>
+        <div class="modules" id="pauseModules" aria-label="Активные модули"></div>
         <div class="panel__actions panel__actions--column">
           <button class="btn btn--primary" id="btnResume" type="button">ПРОДОЛЖИТЬ</button>
+          <button class="btn btn--ghost" id="btnPauseArsenal" type="button">АРСЕНАЛ</button>
+          <button class="btn btn--ghost" id="btnPauseLevels" type="button">К УРОВНЯМ</button>
           <button class="btn btn--ghost" id="btnPauseRestart" type="button">НАЧАТЬ ЗАНОВО</button>
           <button class="btn btn--ghost" id="btnPauseMenu" type="button">В МЕНЮ</button>
         </div>
@@ -144,24 +225,84 @@
     <!-- ── Конец игры ────────────────────────────────────────────── -->
     <section class="screen screen--over" id="screenOver" aria-labelledby="overTitle" aria-hidden="true">
       <div class="panel panel--over">
-        <div class="panel__eyebrow panel__eyebrow--danger"><i class="dot"></i> СИСТЕМА ОХЛАЖДЕНА</div>
+        <div class="panel__eyebrow panel__eyebrow--danger"><i class="dot"></i> СЕКТОР ПРОРВАН</div>
         <h2 class="title title--sm" id="overTitle" data-text="ДЕПЛОЙ ЗАМОРОЖЕН">ДЕПЛОЙ ЗАМОРОЖЕН</h2>
         <p class="lead" id="overNote">Релизный сервер ушёл в криосон. Следующая попытка — теплее.</p>
 
         <div class="stats">
           <div class="stat"><span>ОЧКИ</span><b id="overScore">0</b></div>
           <div class="stat"><span>РЕКОРД</span><b id="overBest">0</b></div>
-          <div class="stat"><span>ОТРАЖЕНО</span><b id="overPatched">0</b></div>
+          <div class="stat"><span>УНИЧТОЖЕНО</span><b id="overPatched">0</b></div>
           <div class="stat"><span>ВОЛНА</span><b id="overWave">1</b></div>
         </div>
 
         <div class="panel__actions">
           <button class="btn btn--primary" id="btnRestart" type="button">
-            <span class="btn__play" aria-hidden="true">↻</span> ПЕРЕЗАПУСТИТЬ
+            <span class="btn__play" aria-hidden="true">↻</span> ПОВТОРИТЬ СЕКТОР
           </button>
+          <button class="btn btn--ghost" id="btnOverLevels" type="button">К УРОВНЯМ</button>
           <button class="btn btn--ghost" id="btnToMenu" type="button">В МЕНЮ</button>
         </div>
         <div class="panel__meta"><span id="overMeta">ПАТЧЕЙ: 0 · ЛУЧШЕЕ КОМБО: 0</span></div>
+      </div>
+    </section>
+
+    <!-- ── Победа в секторе ──────────────────────────────────────── -->
+    <section class="screen screen--victory" id="screenVictory" aria-labelledby="victoryTitle" aria-hidden="true">
+      <div class="panel panel--victory">
+        <div class="panel__eyebrow"><i class="dot"></i> СЕКТОР ЗАЧИЩЕН // ДЕПЛОЙ ПРОШЁЛ</div>
+        <h2 class="title title--sm" id="victoryTitle" data-text="СЕКТОР ПРОЙДЕН">СЕКТОР ПРОЙДЕН</h2>
+        <p class="lead" id="victoryNote">Firewall выдержал. Награда зачислена в кошелёк.</p>
+
+        <div class="victory__stars" id="victoryStars" aria-label="Звёзды за сектор"></div>
+
+        <div class="stats">
+          <div class="stat"><span>МОНЕТЫ</span><b id="victoryCoins">0</b></div>
+          <div class="stat"><span>ИСКРЫ</span><b id="victorySparks">0</b></div>
+          <div class="stat"><span>ЦЕЛОСТНОСТЬ</span><b id="victoryIntegrity">100%</b></div>
+          <div class="stat"><span>ОЧКИ</span><b id="victoryScore">0</b></div>
+        </div>
+
+        <div class="panel__actions">
+          <button class="btn btn--primary" id="btnVictoryNext" type="button">
+            <span class="btn__play" aria-hidden="true">▶</span> СЛЕДУЮЩИЙ СЕКТОР
+          </button>
+          <button class="btn btn--ghost" id="btnVictoryReplay" type="button">ПОВТОРИТЬ</button>
+          <button class="btn btn--ghost" id="btnVictoryLevels" type="button">К УРОВНЯМ</button>
+          <button class="btn btn--ghost" id="btnVictoryMenu" type="button">В МЕНЮ</button>
+        </div>
+        <div class="panel__meta"><span id="victoryMeta">СЕКТОР 1 · 5 ВОЛН</span></div>
+      </div>
+    </section>
+
+    <!-- ── Гача турелей ──────────────────────────────────────────── -->
+    <section class="screen screen--gacha" id="screenGacha" aria-labelledby="gachaTitle" aria-hidden="true">
+      <div class="panel panel--gacha">
+        <div class="panel__eyebrow"><i class="dot"></i> ТЕРМИНАЛ ГАЧИ // ТУРЕЛИ</div>
+        <h2 class="title title--sm" id="gachaTitle" data-text="ГАЧА">ГАЧА</h2>
+        <p class="lead">Монеты <b>◈</b> дают за волны, боссов и пройденные секторы. Одна крутка — 20 монет. Дубликат даёт звезду: +6% урона этой турели за каждую. Искры <b>✦</b> на гачу не тратятся — они идут в арсенал.</p>
+
+        <div class="gacha__bar">
+          <div class="gacha__wallet">◈ <b id="gachaCoins">32</b></div>
+          <button class="btn btn--primary gacha__pull" id="btnGachaPull" type="button">
+            КРУТИТЬ <span class="gacha__cost">20 ◈</span>
+          </button>
+          <div class="gacha__meta">
+            <span id="gachaOdds">КОЛЛЕКЦИЯ 0/16</span>
+            <span id="gachaPity">ДО ГАРАНТА: 10</span>
+          </div>
+        </div>
+
+        <div class="gacha__reveal" id="gachaReveal" aria-live="polite"></div>
+
+        <div class="gacha__collection" id="gachaCollection" aria-label="Коллекция турелей"></div>
+
+        <div class="panel__actions panel__actions--gacha">
+          <button class="btn btn--ghost" id="btnGachaClose" type="button">НАЗАД</button>
+        </div>
+        <div class="panel__meta">
+          <span><kbd>G</kbd> или <kbd>ESC</kbd> — закрыть · <kbd>SPACE</kbd> — крутить</span>
+        </div>
       </div>
     </section>
 
@@ -174,6 +315,9 @@
   <script src="js/audio.js" defer></script>
   <script src="js/engine.js" defer></script>
   <script src="js/combat.js" defer></script>
+  <script src="js/gacha.js" defer></script>
+  <script src="js/meta.js" defer></script>
+  <script src="js/meta-ui.js" defer></script>
   <script src="js/flow.js" defer></script>
   <script src="js/render.js" defer></script>
   <script src="js/main.js" defer></script>

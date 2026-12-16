@@ -30,7 +30,9 @@
     L.pointer.x = p.x;
     L.pointer.y = p.y;
     L.pointer.active = true;
-  });
+    canvas.style.cursor = (L.game.state === 'playing' && L.pickDataAt && L.pickDataAt(p.x, p.y))
+      ? 'pointer' : '';
+  }, { passive: true });
 
   canvas.addEventListener('pointerleave', function () {
     L.pointer.active = false;
@@ -39,17 +41,13 @@
   canvas.addEventListener('pointerdown', function (e) {
     if (L.sfx) L.sfx.init();
 
-    if (e.pointerType === 'touch') {
-      L.pointer.active = false;
-    } else {
-      var pp = pointerPos(e);
-      L.pointer.x = pp.x;
-      L.pointer.y = pp.y;
-      L.pointer.active = true;
-    }
-
     var p = pointerPos(e);
-    L.patchAt(p.x, p.y);
+    L.pointer.x = p.x;
+    L.pointer.y = p.y;
+    L.pointer.active = true;
+
+    // В чистом TD тап только выбирает площадку и открывает панель башни.
+    if (L.tapCanvas) L.tapCanvas(p.x, p.y);
 
     if (e.pointerType === 'touch') e.preventDefault();
   }, { passive: false });
@@ -72,8 +70,8 @@
 
   on('btnStart', function () { L.startGame(); });
   on('btnResume', function () { L.resumeGame(); });
-  on('btnRestart', function () { L.startGame(); });
-  on('btnPauseRestart', function () { L.startGame(); });
+  on('btnRestart', function () { L.restartLevel(); });
+  on('btnPauseRestart', function () { L.restartLevel(); });
   on('btnPauseMenu', function () { L.toMenu(); });
   on('btnToMenu', function () { L.toMenu(); });
 
@@ -85,7 +83,7 @@
 
   on('btnSound', function () { L.toggleMute(); });
   on('btnSoundMenu', function () { L.toggleMute(); });
-  on('heatBtn', function () { L.useHeat(); });
+  on('actionBtn', function () { L.action(); });
 
   /* ── keyboard ──────────────────────────────────────────────────────────── */
 
@@ -107,6 +105,70 @@
       if (code === 'Enter' || code === 'Space') {
         e.preventDefault();
         L.startGame();
+      } else if (code === 'KeyL') {
+        e.preventDefault();
+        L.openLevels();
+      } else if (code === 'KeyA') {
+        e.preventDefault();
+        L.openArsenal();
+      } else if (code === 'KeyG') {
+        e.preventDefault();
+        L.openGacha();
+      }
+      return;
+    }
+
+    if (L.game.state === 'levels') {
+      if (code === 'Escape' || code === 'KeyL') {
+        e.preventDefault();
+        L.closeLevels();
+      } else if (code === 'KeyA') {
+        e.preventDefault();
+        L.openArsenal();
+      } else if (code === 'KeyG') {
+        e.preventDefault();
+        L.openGacha();
+      }
+      return;
+    }
+
+    if (L.game.state === 'arsenal') {
+      if (code === 'Escape' || code === 'KeyA') {
+        e.preventDefault();
+        L.closeArsenal();
+      } else if (code === 'KeyG') {
+        e.preventDefault();
+        L.openGacha();
+      }
+      return;
+    }
+
+    if (L.game.state === 'victory') {
+      if (code === 'Enter' || code === 'Space') {
+        if (!onButton) {
+          e.preventDefault();
+          L.nextLevelStart();
+        }
+      } else if (code === 'Escape') {
+        e.preventDefault();
+        L.openLevels();
+      } else if (code === 'KeyR') {
+        e.preventDefault();
+        L.restartLevel();
+      } else if (code === 'KeyG') {
+        e.preventDefault();
+        L.openGacha();
+      }
+      return;
+    }
+
+    if (L.game.state === 'gacha') {
+      if (code === 'KeyG' || code === 'Escape') {
+        e.preventDefault();
+        L.closeGacha();
+      } else if (code === 'Space' || code === 'Enter') {
+        e.preventDefault();
+        L.rollGacha();
       }
       return;
     }
@@ -114,10 +176,21 @@
     if (L.game.state === 'playing') {
       if (code === 'Space') {
         e.preventDefault();
-        L.useHeat();
+        L.action();
+      } else if (code === 'KeyG') {
+        e.preventDefault();
+        L.openGacha();
       } else if (code === 'KeyP' || code === 'Escape') {
         e.preventDefault();
-        L.pauseGame();
+        if (L.game.selected >= 0) L.closeTowerPanel();
+        else L.pauseGame();
+      } else if (/^Digit[1-9]$/.test(code) || /^Numpad[1-9]$/.test(code)) {
+        e.preventDefault();
+        var slot = parseInt(code.slice(-1), 10) - 1;
+        L.selectPad(slot);
+      } else if (code === 'Digit0' || code === 'Numpad0') {
+        e.preventDefault();
+        L.selectPad(9);
       }
       return;
     }
@@ -128,7 +201,16 @@
         L.resumeGame();
       } else if (code === 'KeyR') {
         e.preventDefault();
-        L.startGame();
+        L.restartLevel();
+      } else if (code === 'KeyA') {
+        e.preventDefault();
+        L.openArsenal();
+      } else if (code === 'KeyL') {
+        e.preventDefault();
+        L.openLevels();
+      } else if (code === 'KeyG') {
+        e.preventDefault();
+        L.openGacha();
       }
       return;
     }
@@ -136,10 +218,16 @@
     if (L.game.state === 'over') {
       if (code === 'Enter' || code === 'KeyR') {
         e.preventDefault();
-        L.startGame();
+        L.restartLevel();
       } else if (code === 'Escape') {
         e.preventDefault();
         L.toMenu();
+      } else if (code === 'KeyL') {
+        e.preventDefault();
+        L.openLevels();
+      } else if (code === 'KeyG') {
+        e.preventDefault();
+        L.openGacha();
       }
     }
   });
@@ -205,10 +293,23 @@
     // Небольшой отладочный API — удобно для скриншотов и проверки механик.
     L.debug = {
       spawn: function (kind) { return L.spawnShard(kind); },
-      boss: function () { return L.spawnBoss(); },
-      patch: function (x, y) { return L.patchAt(x, y); },
-      heat: function () { L.useHeat(); },
+      boss: function (type) { return L.spawnBoss(type); },
+      event: function (name) { L.forceEvent(name); },
+      wave: function () { L.startWave(); },
+      build: function (slot, type) { return L.buildTower(slot, type); },
+      upgrade: function (slot) { return L.upgradeTower(slot); },
+      energy: function (n) { L.game.energy = n; L.updateHud(true); },
+      coins: function (n) { return L.addCoins(n == null ? 50 : n); },
+      sparks: function (n) { return L.addSparks ? L.addSparks(n == null ? 10 : n) : 0; },
+      roll: function () { return L.rollGacha(); },
+      gacha: function () { return L.openGacha(); },
+      level: function (n) { L.startGame(n); },
+      levels: function () { return L.openLevels(); },
+      arsenal: function () { return L.openArsenal(); },
+      buy: function (type, stat) { return L.buyMetaUpgrade ? L.buyMetaUpgrade(type, stat) : false; },
+      heat: function () { L.game.heat = 100; L.game.heatReady = true; },
       game: L.game,
+      meta: L.meta,
       state: function () { return L.game.state; }
     };
 
